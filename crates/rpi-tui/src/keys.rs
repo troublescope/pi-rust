@@ -579,19 +579,19 @@ mod tests {
 
     #[test]
     fn modified_arrows_and_end_decode_xterm_modifier_encoding() {
-        assert_eq!(parse_key("\x1b[1;5A").unwrap().to_key_id(), "up+ctrl");
-        assert_eq!(parse_key("\x1b[1;2A").unwrap().to_key_id(), "up+shift");
+        assert_eq!(parse_key("\x1b[1;5A").unwrap().to_key_id(), "ctrl+up");
+        assert_eq!(parse_key("\x1b[1;2A").unwrap().to_key_id(), "shift+up");
         assert_eq!(parse_key("\x1b[1;3B").unwrap().to_key_id(), "alt+down");
         assert_eq!(
             parse_key("\x1b[1;4C").unwrap().to_key_id(),
             "alt+shift+right"
         );
-        assert_eq!(parse_key("\x1b[1;5D").unwrap().to_key_id(), "left+ctrl");
-        assert_eq!(parse_key("\x1b[1;5F").unwrap().to_key_id(), "end+ctrl");
-        assert_eq!(parse_key("\x1b[1;5H").unwrap().to_key_id(), "home+ctrl");
-        assert_eq!(parse_key("\x1b[4;5~").unwrap().to_key_id(), "end+ctrl");
-        assert_eq!(parse_key("\x1b[5;5~").unwrap().to_key_id(), "pageUp+ctrl");
-        assert_eq!(parse_key("\x1b[6;5~").unwrap().to_key_id(), "pageDown+ctrl");
+        assert_eq!(parse_key("\x1b[1;5D").unwrap().to_key_id(), "ctrl+left");
+        assert_eq!(parse_key("\x1b[1;5F").unwrap().to_key_id(), "ctrl+end");
+        assert_eq!(parse_key("\x1b[1;5H").unwrap().to_key_id(), "ctrl+home");
+        assert_eq!(parse_key("\x1b[4;5~").unwrap().to_key_id(), "ctrl+end");
+        assert_eq!(parse_key("\x1b[5;5~").unwrap().to_key_id(), "ctrl+pageUp");
+        assert_eq!(parse_key("\x1b[6;5~").unwrap().to_key_id(), "ctrl+pageDown");
     }
 
     #[test]

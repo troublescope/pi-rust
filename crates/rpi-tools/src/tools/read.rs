@@ -18,7 +18,7 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::env::{ExecutionEnv, FileKind};
-use crate::error::FileError;
+use crate::error::{FileError, FileErrorCode};
 use crate::file_io::{
     resolve_client_path, FileIOOperation, FileIOReadRange, FileIORouter, FileIOSnapshot,
 };
@@ -122,10 +122,8 @@ impl ReadTool {
         Tool {
             name: "read".to_string(),
             description: format!(
-                "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). \
-                 Images are sent as attachments. For text files, output is truncated to {DEFAULT_MAX_LINES} \
-                 lines or {kb}KB (whichever is hit first). Use offset/limit for large files. When you need \
-                 the full file, continue with offset until complete.",
+                "Read a file (text or image). Text output is line-numbered and truncated to \
+                 {DEFAULT_MAX_LINES} lines or {kb}KB; use offset/limit to continue.",
                 kb = DEFAULT_MAX_BYTES / 1024
             ),
             parameters: rpi_ai::types::Schema::new(serde_json::to_value(params).unwrap_or_default()),
@@ -202,6 +200,9 @@ impl AgentTool for ReadTool {
                         self.image_processor.as_deref(),
                     ));
                 }
+                if bytes.contains(&0) {
+                    return Err(file_err_to_agent(binary_file_error()));
+                }
                 eager_text_page(&bytes, &input)
             }
         };
@@ -239,6 +240,9 @@ async fn read_local(
                 if detect_supported_image_mime_type(&first).is_some() {
                     return file.read_all().await.map(LocalRead::Bytes);
                 }
+                if first.contains(&0) {
+                    return Err(binary_file_error());
+                }
                 let page = read_text_preview(&*file, length, first, input).await?;
                 return Ok(LocalRead::Page(page));
             }
@@ -270,6 +274,34 @@ fn eager_text_page(bytes: &[u8], input: &ReadInput) -> TextPage {
         selected_lines,
         first_line_bytes: selection.first().map_or(0, |line| line.len()),
     }
+}
+
+fn binary_file_error() -> FileError {
+    FileError::new(
+        FileErrorCode::Invalid,
+        "File appears to be binary (contains NUL bytes); use bash for binary files.",
+    )
+}
+
+/// Prefix each content line with its 1-based line number for display.
+/// Keeps a trailing newline and leaves empty content empty.
+fn numbered_content(content: &str, first_line: usize) -> String {
+    if content.is_empty() {
+        return String::new();
+    }
+    let ends_with_newline = content.ends_with('\n');
+    let body = content.strip_suffix('\n').unwrap_or(content);
+    let mut out = String::with_capacity(content.len() + 16);
+    for (index, line) in body.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        out.push_str(&format!("{}\t{}", first_line + index, line));
+    }
+    if ends_with_newline {
+        out.push('\n');
+    }
+    out
 }
 
 fn text_result(page: TextPage, input: &ReadInput) -> Result<AgentToolResult, AgentError> {
@@ -306,13 +338,13 @@ fn text_result(page: TextPage, input: &ReadInput) -> Result<AgentToolResult, Age
         } else {
             format!(" ({} limit)", format_size(DEFAULT_MAX_BYTES))
         };
-        let mut output = truncation.content.clone();
+        let mut output = numbered_content(&truncation.content, first);
         output.push_str(&format!(
             "\n\n[Showing lines {first}-{end} of {file_lines}{budget}. Use offset={next} to continue.]"
         ));
         (output, Some(truncation))
     } else {
-        let mut output = truncation.content;
+        let mut output = numbered_content(&truncation.content, first);
         let end = start + selected_lines;
         if input.limit.is_some() && end < file_lines {
             let remaining = file_lines - end;
@@ -383,7 +415,7 @@ async fn client_text_result(
             max_bytes: Some(DEFAULT_MAX_BYTES),
         },
     );
-    let mut output = truncation.content.clone();
+    let mut output = numbered_content(&truncation.content, offset as usize);
     if truncation.first_line_exceeds_limit {
         output = format!(
             "[Line {offset} exceeds {} display limit. Client text was not displayed.]",

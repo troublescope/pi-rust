@@ -65,7 +65,7 @@ async fn read_replaces_invalid_utf8_like_text_decoder() {
         .await
         .expect("invalid UTF-8 should be lossily decoded");
     let out = text_output(&result);
-    assert_eq!(out, "a\u{fffd}b");
+    assert_eq!(out, "1\ta\u{fffd}b");
 }
 struct TestImageProcessor;
 

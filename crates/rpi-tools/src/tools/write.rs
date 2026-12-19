@@ -93,6 +93,7 @@ impl AgentTool for WriteTool {
             .map_err(|e| AgentError::Validation(format!("write input invalid: {e}")))?;
         let path_for_msg = input.path.clone();
         let content = input.content;
+        let content_len = content.len();
 
         // Freeze authority before any local path resolution or queue access.
         let client = match &self.file_io {
@@ -170,7 +171,7 @@ impl AgentTool for WriteTool {
         .await;
 
         let preview = preview.map_err(file_err_to_agent)?;
-        let message = format!("Successfully wrote to {path_for_msg}");
+        let message = format!("ok ({} bytes)", content_len);
         let details = if signal.is_cancelled() {
             diff_skipped("cancelled")
         } else {

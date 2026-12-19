@@ -1441,9 +1441,16 @@ async fn write_cancellable(
         let path = task_path.to_string_lossy();
         check_cancel_file(cancel.as_ref(), Some(&path))?;
         let write = || -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&task_path)?;
-            file.write_all(content.as_bytes())?;
-            file.flush()
+            let parent = task_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            std::fs::create_dir_all(parent)?;
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            temp.write_all(content.as_bytes())?;
+            temp.as_file_mut().flush()?;
+            temp.persist(&task_path).map_err(|error| error.error)?;
+            Ok(())
         };
         write().map_err(|error| io_to_file_error(error, Some(&path)))
     })

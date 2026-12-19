@@ -3,7 +3,7 @@
 
 use super::{start_line, ReadInput};
 use crate::env::ReadFile;
-use crate::error::FileError;
+use crate::error::{FileError, FileErrorCode};
 use crate::truncate::{
     truncate_head, TruncationLimit, TruncationOptions, TruncationResult, DEFAULT_MAX_BYTES,
 };
@@ -29,6 +29,12 @@ pub(super) async fn read_text_preview(
     let mut decoder = encoding_rs::UTF_8.new_decoder_without_bom_handling();
     let mut decoded = String::new();
     loop {
+        if bytes.contains(&0) {
+            return Err(FileError::new(
+                FileErrorCode::Invalid,
+                "File appears to be binary (contains NUL bytes); use bash for binary files.",
+            ));
+        }
         let last = offset == length;
         if preview.selection_complete() {
             // An ASCII newline is preserved by lossy UTF-8 decoding, so

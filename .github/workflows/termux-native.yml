@@ -33,8 +33,6 @@ jobs:
     name: Android aarch64 check
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      ANDROID_NDK_VERSION: "27.0.12077973"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -43,12 +41,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: termux-android
-      - uses: android-actions/setup-android@v3
-      - name: Install Android NDK
-        run: sdkmanager "ndk;${ANDROID_NDK_VERSION}"
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Check workspace for aarch64-linux-android
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}"
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n1)
+          fi
+          [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found"; exit 1; }
+          export ANDROID_NDK_HOME="$NDK"
           cargo ndk -t arm64-v8a check --workspace --locked

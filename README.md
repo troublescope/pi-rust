@@ -29,6 +29,92 @@ for upstream attribution.
 
 [Quick start](#quick-start) · [Website](https://rpi.bigfisharc.cn/) · [Docs](https://rpi.bigfisharc.cn/docs.html) · [Extension catalog and submissions](https://rpi.bigfisharc.cn/packages.html?lang=en) · [rpi-extension](https://github.com/pi-rust/rpi-extension)
 
+## Installation
+
+Prebuilt binaries are published on the
+[Releases](https://github.com/troublescope/pi-rust/releases) page for Linux
+(x86_64 and aarch64) and Termux on Android (aarch64).
+
+### Termux (Android)
+
+**One-liner (recommended):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh
+```
+
+**Manual `.deb` package:**
+
+Download `rpi_<version>_aarch64.deb` from [Releases](https://github.com/troublescope/pi-rust/releases), then install it with:
+
+```bash
+apt install ./rpi_<version>_aarch64.deb
+# or: dpkg -i ./rpi_<version>_aarch64.deb
+```
+
+The package installs `/data/data/com.termux/files/usr/bin/rpi`.
+
+**Build from source in Termux:**
+
+```bash
+pkg install rust clang make sqlite
+cargo build --release --locked -p rpi-cli --bin rpi
+./target/release/rpi --version
+```
+
+### Linux
+
+**One-liner:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh
+```
+
+This installs to `~/.local/bin/rpi` (make sure `~/.local/bin` is on `PATH`).
+Set `RPI_VERSION=v<version>` to install a specific release.
+
+**Manual tarball install:**
+
+Download the tarball for your architecture from [Releases](https://github.com/troublescope/pi-rust/releases):
+
+- `rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz`
+- `rpi-v<version>-aarch64-unknown-linux-gnu.tar.gz`
+
+```bash
+tar -xzf rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+install -m 755 rpi ~/.local/bin/rpi
+```
+
+### Verify the installation
+
+```bash
+rpi --version
+```
+
+Verify the downloaded asset against the release checksums:
+
+```bash
+curl -LO https://github.com/troublescope/pi-rust/releases/download/v<version>/SHA256SUMS
+grep "rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz" SHA256SUMS | sha256sum -c -
+```
+
+### Termux notes
+
+- If tapping the screen does not open the on-screen keyboard, turn off
+  **Settings > Mouse support** in `/settings`, or launch with `rpi --no-mouse`
+  (or `NO_MOUSE=1`).
+- If keys or extra-key rows misbehave, run `RPI_KEYDEBUG=1 rpi` and inspect
+  `$TMPDIR/rpi-keys.log` (or pass `RPI_KEYDEBUG=/path/to/log`). The log records
+  raw key events off-screen.
+
+### Uninstall
+
+- Termux one-liner or source install: `rm -f "$PREFIX/bin/rpi"`
+- Termux `.deb` package: `apt remove rpi` (or `dpkg -r rpi`)
+- Linux: `rm -f ~/.local/bin/rpi`
+- Optional configuration and sessions: `rm -rf ~/.rpi`
+
 ## Host mode
 
 On Unix, [`rpi --host work`](#shared-local-host-on-unix) opens independent sessions in one local Host process for the area. On macOS, [`rpi --native-host work`](#persistent-shared-host-areas-on-macos) joins or starts a persistent Host area with durable Agents and sessions.

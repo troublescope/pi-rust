@@ -1,173 +1,209 @@
-name: Release automation
+name: Release
 
 on:
-  workflow_call:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
     inputs:
-      prepare:
-        description: 'Allow this run to prepare or update the stable Release PR'
-        required: false
-        type: boolean
-        default: false
+      tag:
+        description: "Release tag to build and publish (e.g. v1.3.0)"
+        required: true
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  detect:
-    if: github.repository == 'bigfish1913/pi-rust' && github.ref == 'refs/heads/main'
+  build-linux:
+    name: Build ${{ matrix.target }}
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: write
-    outputs:
-      release: ${{ steps.detect.outputs.release }}
-      version: ${{ steps.detect.outputs.version }}
-      tag: ${{ steps.detect.outputs.tag }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-gnu
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Check the stable release schedule
-        id: cadence
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-automation.py schedule-due
-      - id: detect
-        if: github.event_name != 'schedule' || steps.cadence.outputs.due == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-automation.py detect
-
-  prepare:
-    name: Prepare the next Release PR
-    needs: detect
-    if: needs.detect.outputs.release == 'false' && inputs.prepare == true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    timeout-minutes: 30
-    outputs:
-      base: ${{ steps.base.outputs.sha }}
-      head: ${{ steps.sync.outputs.head }}
-      number: ${{ steps.sync.outputs.number }}
-    concurrency:
-      group: release-pr-main
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require the automation token
-        env:
-          AUTOMATION_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-        run: |
-          if [[ -z "$AUTOMATION_TOKEN" ]]; then
-            echo '::error::Set RELEASE_AUTOMATION_TOKEN; see docs/maintaining/releasing.md.'
-            exit 1
-          fi
+          ref: ${{ inputs.tag || github.ref_name }}
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Return the existing Release PR to draft before updating it
-        id: draft-release-pr
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-        run: python3 scripts/release-automation.py draft-release-prs
-      - name: Refresh main before generating the release
-        id: base
+        with:
+          key: release-${{ matrix.target }}
+      - name: Install cross toolchain (aarch64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+      - name: Build release binary
         run: |
           set -euo pipefail
-          git fetch origin main
-          git switch -C main FETCH_HEAD
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Prepare versions and changelog
-        id: release-pr
-        uses: release-plz/action@8921286633dfa0c4020f7f30bd1c14fe19cbb10e # v0.5.142
-        with:
-          command: release-pr
-          version: '0.3.172'
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-      - name: Sync embedded docs and mark the Release PR ready
-        id: sync
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-          RELEASE_BASE: ${{ steps.base.outputs.sha }}
-          RELEASE_PR_JSON: ${{ steps.release-pr.outputs.pr }}
-          EXISTING_RELEASE_PR_JSON: ${{ steps.draft-release-pr.outputs.pr }}
-        run: bash scripts/sync-release-pr.sh
-      - name: Request normal Auto-merge when the merge App is unavailable
-        if: steps.sync.outputs.head != '' && vars.RPI_AUTOMERGE_APP_ID == '' && github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
-          PR_NUMBER: ${{ steps.sync.outputs.number }}
-          EXPECTED_HEAD: ${{ steps.sync.outputs.head }}
+          case "${{ matrix.target }}" in
+            aarch64-unknown-linux-gnu)
+              export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+              export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+              export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+              ;;
+          esac
+          cargo build --release --locked -p rpi-cli --bin rpi --target "${{ matrix.target }}"
+      - name: Strip and package
         run: |
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --match-head-commit "$EXPECTED_HEAD" --auto --squash --delete-branch
+          set -euo pipefail
+          TARGET="${{ matrix.target }}"
+          BIN="target/${TARGET}/release/rpi"
+          test -f "$BIN"
+          case "$TARGET" in
+            aarch64-unknown-linux-gnu) aarch64-linux-gnu-strip "$BIN" || true ;;
+            *) strip "$BIN" || true ;;
+          esac
+          file "$BIN"
+          DIST="dist"
+          STAGE="package/rpi-${TAG}-${TARGET}"
+          mkdir -p "$DIST" "$STAGE"
+          cp "$BIN" "$STAGE/rpi"
+          cp LICENSE README.md "$STAGE/"
+          chmod 755 "$STAGE/rpi"
+          tar -czf "$DIST/rpi-${TAG}-${TARGET}.tar.gz" -C "$STAGE" rpi LICENSE README.md
+          ls -lh "$DIST"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
 
-  merge-pr:
-    needs: prepare
-    if: needs.prepare.outputs.head != '' && vars.RPI_AUTOMERGE_APP_ID != ''
-    uses: ./.github/workflows/merge-automation-pr.yml
-    secrets:
-      RPI_AUTOMERGE_APP_PRIVATE_KEY: ${{ secrets.RPI_AUTOMERGE_APP_PRIVATE_KEY }}
-    with:
-      kind: release
-      base: ${{ needs.prepare.outputs.base }}
-      head: ${{ needs.prepare.outputs.head }}
-      number: ${{ needs.prepare.outputs.number }}
-
-  publish:
-    name: Publish crates and tag the tested Release PR
-    needs: detect
-    if: needs.detect.outputs.release == 'true'
+  build-termux:
+    name: Build aarch64-linux-android (Termux)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write
-      pull-requests: read
-    concurrency:
-      group: crates-io-release
-      cancel-in-progress: false
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref_name }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
-      - name: Validate and publish workspace crates in dependency order
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CRATES_IO_TOKEN || secrets.CARGO_TOKEN }}
-          VERSION: ${{ needs.detect.outputs.version }}
+        with:
+          key: release-aarch64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Termux release binary
         run: |
-          test -n "$CARGO_REGISTRY_TOKEN" || { echo '::error::Missing CARGO_REGISTRY_TOKEN'; exit 1; }
-          rustc --edition=2021 release-helper.rs -o .git/rpi-release-helper
-          .git/rpi-release-helper validate "$VERSION"
-          .git/rpi-release-helper publish "$VERSION"
-      - name: Create the tag without moving existing tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-automation.py tag
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n1)
+          fi
+          [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found"; exit 1; }
+          echo "Using Android NDK: $NDK"
+          export ANDROID_NDK_HOME="$NDK"
+          cargo ndk -t arm64-v8a build --release --locked -p rpi-cli --bin rpi
+          BIN="target/aarch64-linux-android/release/rpi"
+          test -f "$BIN"
+          echo "--- file ---"
+          file "$BIN" | tee /tmp/rpi-file.txt
+          grep -Eiq 'aarch64|arm64' /tmp/rpi-file.txt
+          echo "--- NEEDED ---"
+          readelf -d "$BIN" | grep NEEDED || true
+          BAD=$(readelf -d "$BIN" | grep NEEDED | sed -n 's/.*\[\(.*\)\]/\1/p' | grep -Ev '^(libc|libm|libdl|liblog|libandroid|libz|libunwind|libgcc_s|libc\+\+_shared)\.so(\..*)?$' || true)
+          if [ -n "$BAD" ]; then
+            echo "Unexpected non-Android NEEDED entries:"
+            echo "$BAD"
+            exit 1
+          fi
+          STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          if [ -x "$STRIP" ]; then
+            "$STRIP" --strip-unneeded "$BIN"
+          else
+            strip "$BIN" || true
+          fi
+          file "$BIN"
+      - name: Package tarball and Termux .deb
+        run: |
+          set -euo pipefail
+          BIN="target/aarch64-linux-android/release/rpi"
+          TARGET="aarch64-linux-android"
+          VERSION="${TAG#v}"
+          DIST="dist"
+          STAGE="package/rpi-${TAG}-${TARGET}"
+          mkdir -p "$DIST" "$STAGE"
+          cp "$BIN" "$STAGE/rpi"
+          cp LICENSE README.md "$STAGE/"
+          chmod 755 "$STAGE/rpi"
+          tar -czf "$DIST/rpi-${TAG}-${TARGET}.tar.gz" -C "$STAGE" rpi LICENSE README.md
 
-  binaries:
-    needs: [detect, publish]
-    # Call directly: tags created using GITHUB_TOKEN do not trigger push workflows.
-    uses: ./.github/workflows/release-binaries.yml
+          PKGROOT="package/deb/rpi_${VERSION}_aarch64"
+          mkdir -p "$PKGROOT/DEBIAN" "$PKGROOT/data/data/com.termux/files/usr/bin"
+          cp "$BIN" "$PKGROOT/data/data/com.termux/files/usr/bin/rpi"
+          chmod 755 "$PKGROOT/data/data/com.termux/files/usr/bin/rpi"
+          INSTALLED_SIZE=$(du -sk "$PKGROOT/data" | cut -f1)
+          cat > "$PKGROOT/DEBIAN/control" <<EOF
+Package: rpi
+Version: ${VERSION}
+Architecture: aarch64
+Maintainer: Tomi Prasetio <troublescope@users.noreply.github.com>
+Installed-Size: ${INSTALLED_SIZE}
+Section: utils
+Priority: optional
+Description: Rust-native coding-agent runtime and terminal CLI for Termux
+EOF
+          DEB="$DIST/rpi_${VERSION}_aarch64.deb"
+          dpkg-deb --build --root-owner-group "$PKGROOT" "$DEB"
+          echo "--- dpkg-deb -I ---"
+          dpkg-deb -I "$DEB"
+          echo "--- dpkg-deb -c ---"
+          dpkg-deb -c "$DEB"
+          dpkg-deb -c "$DEB" | grep -q 'data/data/com.termux/files/usr/bin/rpi'
+          ls -lh "$DIST"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-aarch64-linux-android
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: [build-linux, build-termux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
-      id-token: write
-    with:
-      tag: ${{ needs.detect.outputs.tag }}
-    secrets: inherit
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: asset-*
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          files=$(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)
+          test -n "$files"
+          # shellcheck disable=SC2086
+          sha256sum $files > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update release
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "rpi $TAG" --generate-notes
+          fi
+          gh release view "$TAG" --json url,assets

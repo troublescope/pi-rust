@@ -973,6 +973,7 @@ fn settings_menu_covers_the_wired_settings_surface() {
             "cache-miss-notices",
             "quiet-startup",
             "collapse-changelog",
+            "mouse",
             "terminal-progress",
             "fullscreen-copy-on-select",
             "double-escape-action",

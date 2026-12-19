@@ -157,7 +157,9 @@ def main():
     if not binary.is_file():
         raise SystemExit(f"candidate binary does not exist: {binary}")
     with tempfile.TemporaryDirectory(prefix="rpi-resource-lease-smoke-") as directory:
-        root = Path(directory)
+        # Windows may return an 8.3 short path here. Use the canonical spelling
+        # before passing paths through the CLI's cross-platform path resolver.
+        root = Path(directory).resolve(strict=True)
         run_case(binary, root, "physical")
         run_case(binary, root, "linked-home", linked_home=True)
         run_case(binary, root, "linked-cwd", linked_cwd=True)

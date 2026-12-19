@@ -336,6 +336,10 @@ fn profile(cwd: &Path, opts: &AreaSettings, directory: &Path) -> Result<Value> {
         .filter(|path| path.is_absolute())
         .ok_or("could not resolve HOME")?;
     let tools = opts.tools.clone().unwrap_or_else(|| vec!["read".into()]);
+    let path = std::env::var("PATH").unwrap_or_default();
+    let shell = rpi_tools::resolve_posix_shell()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "sh".to_owned());
     let id = AgentId::new();
     let session_id = Uuid::new_v4().to_string();
     let path = directory.join(format!("{session_id}.jsonl"));
@@ -344,8 +348,8 @@ fn profile(cwd: &Path, opts: &AreaSettings, directory: &Path) -> Result<Value> {
             "session":{"id":session_id,"path":path},
             "model":{"provider":provider,"model":model.id}, "tools":tools},
         "runtime":runtime.models, "providerValues":values,
-        "toolEnvironment":{"HOME":home,"PATH":"/usr/bin:/bin:/usr/sbin:/sbin"},
-        "shell":"/bin/sh", "approvedTools":tools, "thinking":resolved.thinking_level,
+        "toolEnvironment":{"HOME":home,"PATH":path},
+        "shell":shell, "approvedTools":tools, "thinking":resolved.thinking_level,
     }))
 }
 

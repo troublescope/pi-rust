@@ -316,22 +316,12 @@ impl OsExecutionEnv {
         {
             windows_probe_bash().await
         }
-        // POSIX.
+        // POSIX (Termux: $PREFIX/bin/bash, then PATH lookup; never assume /bin).
         #[cfg(not(windows))]
         {
-            if std::path::Path::new("/bin/bash").is_file() {
-                return Ok(bash_shell_config(PathBuf::from("/bin/bash")));
+            if let Some(shell) = crate::resolve_posix_shell() {
+                return Ok(bash_shell_config(shell));
             }
-            // `which bash` fallback.
-            if let Some(found) =
-                run_command("which", &["bash"], std::time::Duration::from_millis(5000)).await
-            {
-                let trimmed = found.trim();
-                if !trimmed.is_empty() && std::path::Path::new(trimmed).is_file() {
-                    return Ok(bash_shell_config(PathBuf::from(trimmed)));
-                }
-            }
-            // sh fallback.
             Ok(bash_shell_config(PathBuf::from("sh")))
         }
     }
@@ -563,6 +553,7 @@ async fn windows_probe_bash() -> Result<ShellConfig, ExecutionError> {
 /// Run a quick command, capture stdout, with a timeout. Mirrors `runCommand`
 /// (used only by shell detection). Returns `None` on spawn failure / timeout /
 /// empty stdout.
+#[cfg(windows)]
 async fn run_command(cmd: &str, args: &[&str], timeout: std::time::Duration) -> Option<String> {
     let mut command = tokio::process::Command::new(cmd);
     command.args(args);

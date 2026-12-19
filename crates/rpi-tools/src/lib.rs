@@ -11,6 +11,52 @@
 
 #![forbid(unsafe_code)]
 
+use std::path::PathBuf;
+
+/// True when running inside Termux on Android (`TERMUX_VERSION` is set and non-empty).
+pub fn is_termux() -> bool {
+    std::env::var_os("TERMUX_VERSION").is_some_and(|value| !value.is_empty())
+}
+
+/// Locate an executable on `PATH` without spawning a shell.
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Resolve a POSIX shell for the current environment.
+///
+/// Prefers `$PREFIX/bin/bash` (Termux) and `$PREFIX/bin/sh`, then `$SHELL`,
+/// then `bash`/`sh` looked up on `PATH`. Never assumes `/bin/*` exists.
+pub fn resolve_posix_shell() -> Option<PathBuf> {
+    if let Some(prefix) = std::env::var_os("PREFIX") {
+        let prefix = PathBuf::from(prefix);
+        for name in ["bash", "sh"] {
+            let candidate = prefix.join("bin").join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(shell) = std::env::var_os("SHELL") {
+        let shell = PathBuf::from(shell);
+        if shell.is_absolute() && shell.is_file() {
+            return Some(shell);
+        }
+    }
+    find_on_path("bash")
+        .or_else(|| find_on_path("sh"))
+        .and_then(|found| {
+            if found.is_absolute() {
+                Some(found)
+            } else {
+                std::env::current_dir().ok().map(|cwd| cwd.join(found))
+            }
+        })
+}
+
 mod clixml;
 pub mod env;
 pub mod error;

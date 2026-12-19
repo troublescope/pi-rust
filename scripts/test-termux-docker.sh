@@ -51,8 +51,9 @@ docker build -q -t "$IMAGE" "$BUILD_DIR" >/dev/null
 
 CARGO_CACHE=${RPI_TERMUX_CARGO_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/rpi-termux-docker/cargo}
 mkdir -p "$CARGO_CACHE"
+chmod -R g+rwX "$CARGO_CACHE"
 
-if rg -n 'Command::new\("/bin/(bash|sh)"\)|tempdir_in\("/tmp"\)|PathBuf::from\("/tmp"\)|Command::new\("/usr/bin/' \
+if grep -nE 'Command::new\("/bin/(bash|sh)"\)|tempdir_in\("/tmp"\)|PathBuf::from\("/tmp"\)|Command::new\("/usr/bin/' \
   "$ROOT/crates/rpi-tools/src/lib.rs" "$ROOT/crates/rpi-tools/src/os_env.rs" \
   "$ROOT/crates/rpi-cli/src/config.rs" "$ROOT/crates/rpi-cli/src/host/area.rs" \
   "$ROOT/crates/rpi-cli/src/local_host.rs" "$ROOT/crates/rpi-cli/src/install.rs" \
@@ -64,12 +65,14 @@ echo "PASS: runtime shell/temp path source check"
 
 echo "Building and checking rpi in the Termux container..."
 docker run --rm \
+  --group-add "$(id -g)" \
   -v "$ROOT:/source:ro" \
   -v "$CARGO_CACHE:/cargo-cache" \
   -e CARGO_HOME=/cargo-cache \
   -e TERMUX_VERSION="${TERMUX_VERSION:-0.119.0}" \
   -e BUILD_ONLY="$BUILD_ONLY" \
   "$IMAGE" sh -eu -c '
+    umask 0002
     PREFIX=${PREFIX:-/data/data/com.termux/files/usr}
     export PATH="$PREFIX/bin"
     export CARGO_HOME=/cargo-cache

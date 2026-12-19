@@ -23,8 +23,9 @@ need awk
 
 IS_TERMUX=0
 TARGET=""
-if [ -n "${TERMUX_VERSION:-}" ] && [ -n "${PREFIX:-}" ]; then
+if [ -n "${TERMUX_VERSION:-}" ] || [ "${PREFIX:-}" = /data/data/com.termux/files/usr ]; then
   IS_TERMUX=1
+  PREFIX=${PREFIX:-/data/data/com.termux/files/usr}
   arch=$(uname -m)
   case "$arch" in
     aarch64|arm64) TARGET="aarch64-linux-android" ;;
@@ -59,10 +60,13 @@ case "$TAG" in
   v*) ;;
   *) TAG="v${TAG}" ;;
 esac
+case "$TAG" in
+  *[!0-9A-Za-z.+~-]*|'') fail "invalid release tag: $TAG" ;;
+esac
 
 ASSET="rpi-${TAG}-${TARGET}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
-TMPBASE="${TMPDIR:-/tmp}"
+TMPBASE="${TMPDIR:-${PREFIX:-/}/tmp}"
 tmp=$(mktemp -d "${TMPBASE%/}/rpi-install.XXXXXX") || fail "could not create a temporary directory"
 trap 'rm -rf "$tmp"' 0 1 2 15
 
@@ -102,9 +106,5 @@ case ":${PATH:-}:" in
   *) printf 'Warning: %s is not in PATH. Add it to your shell profile.\n' "$install_dir" >&2 ;;
 esac
 
-installed_version=$("${install_dir}/rpi" --version 2>/dev/null || true)
-if [ -n "$installed_version" ]; then
-  printf 'Installed %s to %s\n' "$installed_version" "${install_dir}/rpi"
-else
-  printf 'Installed rpi %s to %s\n' "$TAG" "${install_dir}/rpi"
-fi
+installed_version=$("${install_dir}/rpi" --version) || fail "installed binary could not run"
+printf 'Installed %s to %s\n' "$installed_version" "${install_dir}/rpi"

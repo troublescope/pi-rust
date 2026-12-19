@@ -10,10 +10,10 @@
 [![downloads](https://img.shields.io/crates/d/rpi-cli.svg)](https://crates.io/crates/rpi-cli)
 [![docs.rs](https://docs.rs/rpi-cli/badge.svg)](https://docs.rs/rpi-cli)
 [![license](https://img.shields.io/crates/l/rpi-cli.svg)](#license)
-[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#install)
-[![CI](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/bigfish1913/pi-rust?style=flat)](https://github.com/bigfish1913/pi-rust/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/releases/latest)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#installation)
+[![CI](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml/badge.svg)](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml)
+[![GitHub stars](https://img.shields.io/github/stars/troublescope/pi-rust?style=flat)](https://github.com/troublescope/pi-rust/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/troublescope/pi-rust)](https://github.com/troublescope/pi-rust/releases/latest)
 [![Best of Agent Harnesses](https://img.shields.io/badge/%F0%9F%8F%86_Best_of-Agent_Harnesses-5ac4bf)](https://github.com/RyanAlberts/best-of-Agent-Harnesses)
 
 `rpi` is a library-first coding-agent runtime written in Rust, plus a terminal
@@ -74,6 +74,10 @@ curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.s
 
 This installs to `~/.local/bin/rpi` (make sure `~/.local/bin` is on `PATH`).
 Set `RPI_VERSION=v<version>` to install a specific release.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | RPI_VERSION=v1.3.0 sh
+```
 
 **Manual tarball install:**
 
@@ -684,7 +688,7 @@ machine. See [`docs/remote/user-guide.md`](docs/remote/user-guide.md).
 
 | | |
 | --- | --- |
-| Current release | **[1.3.0](https://github.com/bigfish1913/pi-rust/releases)** (eleven workspace crates, one shared version) |
+| Current release | **[1.3.0](https://github.com/troublescope/pi-rust/releases)** (eleven workspace crates, one shared version) |
 | Stability | `rpi-ai`, `rpi-agent`, `rpi-tools`, `rpi-harness`, `rpi-plugin-sdk` are the intended stable surface |
 | MSRV | 1.88 |
 | Platforms | Linux (GNU and musl), macOS, Windows (CI runs the suite on Linux) |
@@ -779,12 +783,12 @@ Please open an issue if the group invitation expires.</sub>
 
 ## Star history
 
-[![Star History Chart](https://api.star-history.com/svg?repos=bigfish1913/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#bigfish1913/pi-rust&pi-rust/rpi-extension&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=troublescope/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#troublescope/pi-rust&pi-rust/rpi-extension&Date)
 
 ## Contributors
 
 Thank you to everyone who contributes code, documentation, bug reports and ideas.
 
-[![Contributors to pi-rust](https://contrib.rocks/image?repo=bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/graphs/contributors)
+[![Contributors to pi-rust](https://contrib.rocks/image?repo=troublescope/pi-rust)](https://github.com/troublescope/pi-rust/graphs/contributors)
 
-[View the full contributor list](https://github.com/bigfish1913/pi-rust/graphs/contributors) · [How to contribute](CONTRIBUTING.md)
+[View the full contributor list](https://github.com/troublescope/pi-rust/graphs/contributors) · [How to contribute](CONTRIBUTING.md)

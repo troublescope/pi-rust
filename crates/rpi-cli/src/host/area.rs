@@ -342,10 +342,10 @@ fn profile(cwd: &Path, opts: &AreaSettings, directory: &Path) -> Result<Value> {
         .unwrap_or_else(|| "sh".to_owned());
     let id = AgentId::new();
     let session_id = Uuid::new_v4().to_string();
-    let path = directory.join(format!("{session_id}.jsonl"));
+    let session_path = directory.join(format!("{session_id}.jsonl"));
     Ok(json!({
         "agent":{"id": id, "name":"agent", "cwd":cwd,
-            "session":{"id":session_id,"path":path},
+            "session":{"id":session_id,"path":session_path},
             "model":{"provider":provider,"model":model.id}, "tools":tools},
         "runtime":runtime.models, "providerValues":values,
         "toolEnvironment":{"HOME":home,"PATH":path},

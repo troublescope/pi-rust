@@ -11,9 +11,9 @@
 [![docs.rs](https://docs.rs/rpi-cli/badge.svg)](https://docs.rs/rpi-cli)
 [![许可证](https://img.shields.io/crates/l/rpi-cli.svg)](#许可证)
 [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#安装)
-[![CI](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml)
-[![GitHub Stars](https://img.shields.io/github/stars/bigfish1913/pi-rust?style=flat)](https://github.com/bigfish1913/pi-rust/stargazers)
-[![最新版本](https://img.shields.io/github/v/release/bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/releases/latest)
+[![CI](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml/badge.svg)](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml)
+[![GitHub Stars](https://img.shields.io/github/stars/troublescope/pi-rust?style=flat)](https://github.com/troublescope/pi-rust/stargazers)
+[![最新版本](https://img.shields.io/github/v/release/troublescope/pi-rust)](https://github.com/troublescope/pi-rust/releases/latest)
 [![Best of Agent Harnesses](https://img.shields.io/badge/%F0%9F%8F%86_Best_of-Agent_Harnesses-5ac4bf)](https://github.com/RyanAlberts/best-of-Agent-Harnesses)
 
 `rpi` 是用 Rust 编写、以库为核心的编码智能体运行时，并在其上提供了一个终端智能体。
@@ -78,10 +78,10 @@ rpi 最初是 Mario Zechner 的 [Pi TypeScript SDK](https://github.com/earendil-
   trap 'rm -f "$script"' EXIT
   curl -fsSL --proto '=https' --proto-redir '=https' \
     --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 \
-    https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh -o "$script" ||
+    https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh -o "$script" ||
   curl -fsSL --proto '=https' --proto-redir '=https' \
     --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 -H 'Accept: application/vnd.github.raw+json' \
-    'https://api.github.com/repos/bigfish1913/pi-rust/contents/scripts/install.sh?ref=main' -o "$script" || exit 1
+    'https://api.github.com/repos/troublescope/pi-rust/contents/install.sh?ref=main' -o "$script" || exit 1
   sh "$script"
 )
 ```
@@ -95,7 +95,7 @@ rpi 最初是 Mario Zechner 的 [Pi TypeScript SDK](https://github.com/earendil-
 在 **Windows (x64)** 上使用 PowerShell 5.1 或更高版本运行以下命令。
 
 ```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.ps1).Content))
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/troublescope/pi-rust/main/scripts/install.ps1).Content))
 ```
 
 脚本会验证发布的 SHA-256 校验值，再安装到 `$env:LOCALAPPDATA\Programs\rpi`。
@@ -147,7 +147,7 @@ rpi
 **从源码运行**
 
 ```bash
-git clone https://github.com/bigfish1913/pi-rust.git
+git clone https://github.com/troublescope/pi-rust.git
 cd pi-rust && cargo run -p minimal   # 离线智能体，无需 API 密钥
 ```
 
@@ -496,7 +496,7 @@ rpi --connect host:port --token T   # 通过终端界面连接远程服务
 
 | 项目 | 状态 |
 | --- | --- |
-| 当前版本 | **[1.3.0](https://github.com/bigfish1913/pi-rust/releases)**（11 个工作区 crate 共用版本号） |
+| 当前版本 | **[1.3.0](https://github.com/troublescope/pi-rust/releases)**（11 个工作区 crate 共用版本号） |
 | 稳定接口 | 计划保持 `rpi-ai`、`rpi-agent`、`rpi-tools`、`rpi-harness` 和 `rpi-plugin-sdk` 的接口稳定 |
 | 最低 Rust 版本（MSRV） | 1.88 |
 | 支持的平台 | Linux（GNU 和 musl）、macOS、Windows（CI 在 Linux 上运行测试套件） |
@@ -576,12 +576,12 @@ MIT，详见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
 
 ## Star 趋势
 
-[![Star 趋势图](https://api.star-history.com/svg?repos=bigfish1913/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#bigfish1913/pi-rust&pi-rust/rpi-extension&Date)
+[![Star 趋势图](https://api.star-history.com/svg?repos=troublescope/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#troublescope/pi-rust&pi-rust/rpi-extension&Date)
 
 ## 贡献者
 
 感谢所有参与代码、文档、问题反馈和建议的贡献者！
 
-[![pi-rust 贡献者](https://contrib.rocks/image?repo=bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/graphs/contributors)
+[![pi-rust 贡献者](https://contrib.rocks/image?repo=troublescope/pi-rust)](https://github.com/troublescope/pi-rust/graphs/contributors)
 
-[完整贡献者名单](https://github.com/bigfish1913/pi-rust/graphs/contributors) · [如何参与贡献](CONTRIBUTING.md)
+[完整贡献者名单](https://github.com/troublescope/pi-rust/graphs/contributors) · [如何参与贡献](CONTRIBUTING.md)

@@ -136,7 +136,7 @@ docker run --rm \
     done
     if [ "$BUILD_ONLY" != 1 ]; then
       test -s "$KEYLOG" || { echo "FAIL: key debug log is missing" >&2; exit 1; }
-      end_count=$(grep -Fc "code=End mods=NONE kind=Press" "$KEYLOG" || true)
+      end_count=$(grep -F "code=End mods=NONE kind=Press" "$KEYLOG" | grep -vc " raw\$" || true)
       [ "$end_count" -eq 3 ] || {
         echo "FAIL: expected 3 End variants, decoded $end_count" >&2; cat "$KEYLOG" >&2; exit 1;
       }

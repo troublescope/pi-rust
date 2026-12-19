@@ -344,14 +344,7 @@ async fn capabilities_four_combinations_keep_disk_and_buffer_separate() {
             .await
             .unwrap(),
         );
-        assert_eq!(
-            read,
-            if read_text {
-                "1\tbuffer"
-            } else {
-                "1\tdisk"
-            }
-        );
+        assert_eq!(read, if read_text { "1\tbuffer" } else { "1\tdisk" });
         let write = run(
             create_write_tool(&ctx),
             serde_json::json!({"path":"buffer", "content":"written"}),

@@ -32,8 +32,9 @@ pub(crate) struct TerminalGuard {
 
 impl TerminalGuard {
     pub(crate) fn install(tui: &Arc<TuiAltScreen>) -> Self {
-        *slot().lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(Arc::downgrade(tui));
+        *slot()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(tui));
         install_panic_hook();
         Self {
             tui: Arc::downgrade(tui),

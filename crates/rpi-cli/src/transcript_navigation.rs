@@ -38,10 +38,7 @@ pub(crate) fn handle_key(
 ) -> bool {
     // Down arrow jumps to the latest message when the input is empty and the
     // transcript is scrolled up. Otherwise it keeps its history/editor role.
-    if editor_empty
-        && key.modifiers == KeyModifiers::NONE
-        && key.code == KeyCode::Down
-    {
+    if editor_empty && key.modifiers == KeyModifiers::NONE && key.code == KeyCode::Down {
         if let Some(scroll) = tui.get_primary_scroll_view() {
             if scroll.follows_end() && !scroll.is_following_end() {
                 tui.scroll_to_bottom();
@@ -85,7 +82,10 @@ mod tests {
     #[test]
     fn indicator_hint_uses_the_actual_binding_and_hides_disabled_shortcuts() {
         let mut bindings = Keybindings::new();
-        assert_eq!(label(&bindings), " ↓ Jump to latest message · End/Ctrl+End/↓ ");
+        assert_eq!(
+            label(&bindings),
+            " ↓ Jump to latest message · End/Ctrl+End/↓ "
+        );
         bindings.set(
             keys::BOTTOM,
             vec![KeyCombo::new(KeyCode::End, KeyModifiers::CONTROL)],

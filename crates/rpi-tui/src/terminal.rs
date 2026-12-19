@@ -333,18 +333,18 @@ impl Default for ProcessTerminal {
 
 impl Drop for ProcessTerminal {
     fn drop(&mut self) {
-        let running = self
-            .running
-            .lock()
-            .map(|value| *value)
-            .unwrap_or(false);
+        let running = self.running.lock().map(|value| *value).unwrap_or(false);
         if running {
             // Best-effort terminal cleanup if the process exits with a live
             // terminal object instead of going through an explicit stop().
             #[cfg(not(windows))]
             self.write("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
             #[cfg(windows)]
-            if *self.mouse_captured.lock().unwrap_or_else(|p| p.into_inner()) {
+            if *self
+                .mouse_captured
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+            {
                 let mut writer = self.writer.lock().unwrap_or_else(|p| p.into_inner());
                 let _ = crossterm::execute!(&mut *writer, event::DisableMouseCapture);
             }

@@ -85,6 +85,7 @@ pub mod settings;
 mod side_questions;
 pub mod source_info;
 mod startup_diagnostics;
+mod terminal_guard;
 pub mod themes;
 pub mod timings;
 mod transcript_navigation;
@@ -92,7 +93,6 @@ mod transcript_projection;
 pub mod transcript_view;
 pub mod trust;
 pub mod tui_shell;
-mod terminal_guard;
 pub mod updates;
 
 /// One session's agent home (auth/models/settings/trust, resources, sessions).

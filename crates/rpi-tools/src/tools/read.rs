@@ -126,8 +126,12 @@ impl ReadTool {
                  {DEFAULT_MAX_LINES} lines or {kb}KB; use offset/limit to continue.",
                 kb = DEFAULT_MAX_BYTES / 1024
             ),
-            parameters: rpi_ai::types::Schema::new(serde_json::to_value(params).unwrap_or_default()),
-            constrained_sampling: Some(ConstrainedSamplingConfig::JsonSchema { strict: ConstrainedStrictness::Prefer }),
+            parameters: rpi_ai::types::Schema::new(
+                serde_json::to_value(params).unwrap_or_default(),
+            ),
+            constrained_sampling: Some(ConstrainedSamplingConfig::JsonSchema {
+                strict: ConstrainedStrictness::Prefer,
+            }),
         }
     }
 }

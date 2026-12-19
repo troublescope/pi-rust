@@ -481,12 +481,7 @@ pub fn resolve_mouse_enabled_from_settings(
         global.mouse()
     };
     let env = std::env::var("NO_MOUSE").ok();
-    resolve_mouse_enabled_with(
-        saved,
-        no_mouse_flag,
-        env.as_deref(),
-        rpi_tools::is_termux(),
-    )
+    resolve_mouse_enabled_with(saved, no_mouse_flag, env.as_deref(), rpi_tools::is_termux())
 }
 
 fn parse_non_negative_token_count(value: &serde_json::Value) -> Option<i64> {

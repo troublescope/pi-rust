@@ -696,10 +696,7 @@ impl Keybindings {
         map.insert(
             "tui.altScreen.bottom",
             KeybindingDefinition {
-                default_keys: vec![
-                    KeyCombo::new(End, M::NONE),
-                    KeyCombo::new(End, M::CONTROL),
-                ],
+                default_keys: vec![KeyCombo::new(End, M::NONE), KeyCombo::new(End, M::CONTROL)],
                 description: Some("Scroll viewport to bottom"),
             },
         );

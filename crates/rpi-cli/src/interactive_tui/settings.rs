@@ -213,11 +213,9 @@ pub(super) fn settings_menu_items(
         SettingItem::new(
             "mouse",
             "Mouse support",
-            bool_setting_value(
-                settings
-                    .mouse()
-                    .unwrap_or_else(|| crate::settings::default_mouse_enabled_for(rpi_tools::is_termux())),
-            ),
+            bool_setting_value(settings.mouse().unwrap_or_else(|| {
+                crate::settings::default_mouse_enabled_for(rpi_tools::is_termux())
+            })),
         )
         .with_description(
             "Turn off if the on-screen keyboard does not open on tap (Termux) (restart required)",

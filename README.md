@@ -58,7 +58,9 @@ The package installs `/data/data/com.termux/files/usr/bin/rpi`.
 
 ```bash
 pkg install rust clang make sqlite
-cargo build --release --locked -p rpi-cli --bin rpi
+git clone https://github.com/troublescope/pi-rust.git
+cd pi-rust
+cargo build --release --locked
 ./target/release/rpi --version
 ```
 
@@ -161,41 +163,14 @@ embedded agent, and ship the same code as a `cdylib` plugin that the global `rpi
 loads. See [`docs/agent/project-structure.md`](docs/agent/project-structure.md) for the recommended
 project layout.
 
-## Install
+## Additional installers
 
-**Prebuilt binary** (no Rust toolchain needed):
+**From crates.io** (requires Rust 1.88+):
 
 ```bash
-(
-  script=$(mktemp) || exit 1
-  trap 'rm -f "$script"' EXIT
-  curl -fsSL --proto '=https' --proto-redir '=https' \
-    --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 \
-    https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh -o "$script" ||
-  curl -fsSL --proto '=https' --proto-redir '=https' \
-    --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 -H 'Accept: application/vnd.github.raw+json' \
-    'https://api.github.com/repos/bigfish1913/pi-rust/contents/scripts/install.sh?ref=main' -o "$script" || exit 1
-  sh "$script"
-)
+cargo install rpi-cli
+rpi --version
 ```
-
-If the latest-release lookup fails, pass `--version VERSION` to skip it.
-
-Verifies the published SHA-256 checksum and installs to `/usr/local/bin` or
-`~/.local/bin`. Preview first with `--dry-run`.
-
-With curl installed, pass `--cdn https://mirror.example` to the script to use a trusted release mirror. The mirror must serve the archive and checksum under `rpi/releases/vVERSION/` over HTTPS, including any redirects.
-
-On **Windows (x64)**, run in PowerShell 5.1 or later:
-
-```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.ps1).Content))
-```
-
-Verifies the published SHA-256 checksum and installs to
-`$env:LOCALAPPDATA\Programs\rpi`. Follow the printed instructions to add it to
-PATH, then run `rpi --version`. Append `-DryRun` to preview, or use
-`-Version <version>` and `-Dir 'C:\Tools\rpi'` to select a version and directory.
 
 **From npm** (requires Node.js 20+; no Rust toolchain needed):
 
@@ -204,17 +179,8 @@ npm install -g --foreground-scripts @bigfishnpm/rpi
 rpi --version
 ```
 
-Use `--foreground-scripts` to see the TUI installation messages.
-The npm installer downloads the matching GitHub Release binary and verifies both
-archive and executable SHA-256 checksums pinned in the package. It supports macOS
-(x64/ARM64), Windows (x64), and Linux (x64 glibc/musl and ARM64 glibc).
-
-**From crates.io** (requires Rust 1.88+):
-
-```bash
-cargo install rpi-cli
-rpi --version
-```
+The npm installer downloads the matching GitHub release binary and verifies its
+checksums. It supports macOS, Windows, and Linux.
 
 **Package managers:**
 
@@ -247,7 +213,7 @@ On older hosts, check `rpi install --help` and `rpi --help` for supported comman
 **From source:**
 
 ```bash
-git clone https://github.com/bigfish1913/pi-rust.git
+git clone https://github.com/troublescope/pi-rust.git
 cd pi-rust && cargo run -p minimal   # offline agent, no API key required
 ```
 

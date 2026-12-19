@@ -1,7 +1,7 @@
 //! Transcript navigation shared by the local and driver-based TUI.
 use std::sync::Arc;
 
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rpi_tui::{keybindings::keys, Keybindings, TuiAltScreen};
 
 pub(crate) fn install(tui: &TuiAltScreen, bindings: Arc<Keybindings>) {
@@ -26,11 +26,27 @@ fn label(bindings: &Keybindings) -> String {
     if shortcut.is_empty() {
         " ↓ Jump to latest message ".to_owned()
     } else {
-        format!(" ↓ Jump to latest message · {shortcut} ")
+        format!(" ↓ Jump to latest message · {shortcut}/↓ ")
     }
 }
 
-pub(crate) fn handle_key(tui: &TuiAltScreen, bindings: &Keybindings, key: &KeyEvent) -> bool {
+pub(crate) fn handle_key(
+    tui: &TuiAltScreen,
+    bindings: &Keybindings,
+    key: &KeyEvent,
+    editor_empty: bool,
+) -> bool {
+    // Down arrow jumps to the latest message when the input is empty and the
+    // transcript is scrolled up. Otherwise it keeps its history/editor role.
+    if editor_empty && key.modifiers == KeyModifiers::NONE && key.code == KeyCode::Down {
+        if let Some(scroll) = tui.get_primary_scroll_view() {
+            if scroll.follows_end() && !scroll.is_following_end() {
+                tui.scroll_to_bottom();
+                return true;
+            }
+        }
+        return false;
+    }
     if bindings.matches(key, keys::BOTTOM) {
         tui.scroll_to_bottom();
     } else if bindings.matches(key, keys::TOP) {
@@ -61,18 +77,20 @@ pub(crate) fn transcript_page_size(viewport_height: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyCode, KeyModifiers};
     use rpi_tui::KeyCombo;
 
     #[test]
     fn indicator_hint_uses_the_actual_binding_and_hides_disabled_shortcuts() {
         let mut bindings = Keybindings::new();
-        assert_eq!(label(&bindings), " ↓ Jump to latest message · End ");
+        assert_eq!(
+            label(&bindings),
+            " ↓ Jump to latest message · End/Ctrl+End/↓ "
+        );
         bindings.set(
             keys::BOTTOM,
             vec![KeyCombo::new(KeyCode::End, KeyModifiers::CONTROL)],
         );
-        assert_eq!(label(&bindings), " ↓ Jump to latest message · Ctrl+End ");
+        assert_eq!(label(&bindings), " ↓ Jump to latest message · Ctrl+End/↓ ");
         bindings.set(keys::BOTTOM, Vec::new());
         assert_eq!(label(&bindings), " ↓ Jump to latest message ");
     }

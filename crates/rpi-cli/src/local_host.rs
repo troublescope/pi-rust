@@ -38,7 +38,12 @@ const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const DEFAULT_MAX_AGENTS: usize = 32;
 const MAX_CONFIGURED_AGENTS: usize = 256;
 const MAX_CAPACITY_REJECTIONS: usize = 8;
-const SHORT_SOCKET_ROOT: &str = "/tmp";
+fn short_socket_root() -> PathBuf {
+    std::env::var_os("TMPDIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -352,7 +357,7 @@ fn socket_path(directory: &Path) -> Result<PathBuf, String> {
     if SocketAddr::from_pathname(&local).is_ok() {
         return Ok(local);
     }
-    let root = Path::new(SHORT_SOCKET_ROOT).join(format!("rpi-host-{}", current_uid()));
+    let root = short_socket_root().join(format!("rpi-host-{}", current_uid()));
     ensure_private_directory(&root)?;
     let digest = Sha256::digest(directory.as_os_str().as_bytes());
     let token: String = digest[..16]
@@ -932,7 +937,7 @@ mod tests {
     fn long_host_directories_fall_back_to_a_bindable_short_socket() {
         let root = tempfile::Builder::new()
             .prefix("rh-long-")
-            .tempdir_in("/tmp")
+            .tempdir()
             .unwrap();
         let long = root.path().join("d".repeat(80));
         std::fs::create_dir_all(&long).unwrap();
@@ -940,7 +945,7 @@ mod tests {
         assert!(SocketAddr::from_pathname(directory.join("rpc.sock")).is_err());
 
         let socket = socket_path(&directory).unwrap();
-        assert!(socket.starts_with("/tmp"));
+        assert!(socket.starts_with(std::env::temp_dir()));
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         drop(listener);
         std::fs::remove_file(&socket).unwrap();

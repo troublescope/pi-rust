@@ -564,6 +564,14 @@ impl JsonlSessionStorage {
         exclusive: bool,
     ) -> SessionResult<Self> {
         header.progress_format = Some(super::progress::FORMAT.into());
+        if exclusive {
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                file_result(
+                    fs.create_dir(&parent.to_string_lossy(), true, None).await,
+                    &format!("Failed to create session directory for {path}"),
+                )?;
+            }
+        }
         // Claim ownership before creating either the history or its progress
         // companion. A competing writer must not observe a partially-created
         // session after the lease check fails.

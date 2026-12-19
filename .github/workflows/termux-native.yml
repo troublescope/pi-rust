@@ -1,0 +1,72 @@
+name: Termux native
+
+on:
+  push:
+    branches: [fix/termux-native]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: termux-native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux check and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: termux-linux
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --locked
+      - name: Test workspace
+        run: cargo test --workspace --locked
+
+  android:
+    name: Android aarch64 check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: termux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Check workspace for aarch64-linux-android
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n1)
+          fi
+          [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found"; exit 1; }
+          export ANDROID_NDK_HOME="$NDK"
+          cargo ndk -t arm64-v8a check --workspace --locked
+
+  termux-docker:
+    name: Termux Docker build and smoke
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: termux-docker
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/rpi-termux-docker/cargo
+          key: termux-docker-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: termux-docker-cargo-${{ runner.os }}-
+      - name: Build and test inside Termux Docker
+        run: ./scripts/test-termux-docker.sh

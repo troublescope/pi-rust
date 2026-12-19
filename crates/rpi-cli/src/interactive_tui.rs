@@ -1302,6 +1302,20 @@ pub(crate) async fn interactive_tui_with_terminal(
         );
     // ---- TUI + containers ----
     let tui = Arc::new(TuiAltScreen::new(terminal.output(), true, None));
+    let mouse_enabled = crate::settings::resolve_mouse_enabled_from_settings(
+        &saved_settings,
+        &project_settings,
+        project_trusted,
+        args.no_mouse,
+    );
+    tui.set_mouse_enabled(mouse_enabled);
+    let _terminal_guard = crate::terminal_guard::TerminalGuard::install(&tui);
+    let signal_tx = tx.clone();
+    let signal_task = tokio::spawn(async move {
+        crate::terminal_guard::wait_for_termination_signal().await;
+        crate::terminal_guard::disable_active_mouse();
+        let _ = signal_tx.send(TuiMessage::Exit);
+    });
     // Plugin `ask_user` prompts (runtime action 17). Attaching marks this
     // session as interactive so a detached/headless host fails loudly instead
     // of returning a fabricated answer. The mailbox is session-scoped (held in
@@ -2156,10 +2170,13 @@ pub(crate) async fn interactive_tui_with_terminal(
         let mut windows_paste_run = WindowsPasteRun::default();
         if crate::key_trace::enabled() {
             crate::key_trace::note(&format!(
-                "--- rpi TUI key trace start pid={} TERM={} raw_mode={} ---",
+                "--- rpi TUI key trace start pid={} TERM={} raw_mode={} file={} ---",
                 std::process::id(),
                 std::env::var("TERM").unwrap_or_else(|_| "(unset)".to_string()),
                 crossterm::terminal::is_raw_mode_enabled().unwrap_or(false),
+                crate::key_trace::path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
             ));
         }
         loop {
@@ -2439,6 +2456,9 @@ pub(crate) async fn interactive_tui_with_terminal(
                 }
                 continue;
             };
+            // Raw decoded event before any protocol normalization, so a
+            // Termux/touchscreen sequence can be diagnosed from the log.
+            crate::key_trace::key(&key, "raw");
             let key = rpi_tui::terminal::normalize_key_event_with_protocol(
                 key,
                 tui_for_key.terminal().info().supports_kitty_keyboard,
@@ -3156,6 +3176,7 @@ pub(crate) async fn interactive_tui_with_terminal(
                     &tui_for_key,
                     &keybindings_for_key,
                     &key,
+                    true,
                 )
             {
                 continue;
@@ -4219,6 +4240,8 @@ pub(crate) async fn interactive_tui_with_terminal(
     if let Some(key_handle) = key_handle {
         let _ = key_handle.await;
     }
+    signal_task.abort();
+    let _ = signal_task.await;
     tick_handle.abort();
     let _ = tick_handle.await;
     if let Some(handle) = drain_handle {

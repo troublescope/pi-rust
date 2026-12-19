@@ -1003,7 +1003,7 @@ fn resign_snapshot_native(artifacts: &[PathBuf]) -> Result<()> {
         // Pin the ad-hoc identifier: `codesign --sign -` otherwise derives it from
         // the file NAME, so the same bytes staged under two different names sign
         // to different bytes. That would make an unchanged install look changed.
-        let output = std::process::Command::new("/usr/bin/codesign")
+        let output = std::process::Command::new("codesign")
             .args(["--force", "--sign", "-", "--identifier", "com.rpi.native"])
             .arg(path)
             .output()

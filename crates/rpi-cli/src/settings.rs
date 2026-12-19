@@ -274,6 +274,11 @@ pub struct TerminalSettings {
     /// `terminal.clearOnShrink` — clear empty rows when content shrinks.
     #[serde(default)]
     pub clear_on_shrink: Option<bool>,
+    /// `terminal.mouse` — enable terminal mouse tracking (wheel, clicks).
+    /// Defaults to false on Termux so taps reach the on-screen keyboard, and
+    /// true elsewhere. An explicitly saved value always wins.
+    #[serde(default)]
+    pub mouse: Option<bool>,
 }
 
 impl Settings {
@@ -415,6 +420,68 @@ impl Settings {
                 .and_then(|t| t.show_terminal_progress)
         })
     }
+
+    /// Explicitly saved mouse-tracking preference (`terminal.mouse`), if any.
+    pub fn mouse(&self) -> Option<bool> {
+        self.terminal.as_ref().and_then(|t| t.mouse)
+    }
+}
+
+/// Default mouse tracking: disabled in Termux so screen taps open the soft
+/// keyboard instead of being consumed as mouse events; enabled elsewhere.
+pub fn default_mouse_enabled_for(is_termux: bool) -> bool {
+    !is_termux
+}
+
+/// Resolve mouse tracking from a saved setting, per-run overrides, and the
+/// platform default. `--no-mouse` and `NO_MOUSE=1` always win.
+pub fn resolve_mouse_enabled_with(
+    saved: Option<bool>,
+    no_mouse_flag: bool,
+    no_mouse_env: Option<&str>,
+    is_termux: bool,
+) -> bool {
+    if no_mouse_flag
+        || no_mouse_env.is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        })
+    {
+        return false;
+    }
+    saved.unwrap_or_else(|| default_mouse_enabled_for(is_termux))
+}
+
+/// Process-level mouse decision for one launch.
+pub fn resolve_mouse_enabled(settings: &Settings, no_mouse_flag: bool) -> bool {
+    let env = std::env::var("NO_MOUSE").ok();
+    resolve_mouse_enabled_with(
+        settings.mouse(),
+        no_mouse_flag,
+        env.as_deref(),
+        rpi_tools::is_termux(),
+    )
+}
+
+/// Global/project settings with the documented project-precedence rule.
+pub fn resolve_mouse_enabled_from_settings(
+    global: &Settings,
+    project_settings: &[Settings],
+    project_trusted: bool,
+    no_mouse_flag: bool,
+) -> bool {
+    let saved = if project_trusted {
+        project_settings
+            .iter()
+            .find_map(Settings::mouse)
+            .or_else(|| global.mouse())
+    } else {
+        global.mouse()
+    };
+    let env = std::env::var("NO_MOUSE").ok();
+    resolve_mouse_enabled_with(saved, no_mouse_flag, env.as_deref(), rpi_tools::is_termux())
 }
 
 fn parse_non_negative_token_count(value: &serde_json::Value) -> Option<i64> {
@@ -723,6 +790,14 @@ fn save_settings_to_path(
         }
         None => {
             obj.remove("keybindings");
+        }
+    }
+    if let Some(mouse) = settings.mouse() {
+        let terminal = obj
+            .entry("terminal".to_string())
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if let Some(terminal) = terminal.as_object_mut() {
+            terminal.insert("mouse".to_string(), serde_json::Value::Bool(mouse));
         }
     }
     match settings.double_escape_action.as_deref() {
@@ -1378,6 +1453,51 @@ mod scoped_tests {
         assert_eq!(reloaded.fullscreen_copy_on_select, Some(false));
         assert_eq!(reloaded.http_idle_timeout_ms(), Some(30_000));
         assert_eq!(reloaded.show_terminal_progress(), Some(false));
+    }
+
+    #[test]
+    fn mouse_default_follows_termux_and_explicit_overrides_win() {
+        assert!(!default_mouse_enabled_for(true));
+        assert!(default_mouse_enabled_for(false));
+        assert!(!resolve_mouse_enabled_with(None, false, None, true));
+        assert!(resolve_mouse_enabled_with(None, false, None, false));
+        // A saved value always beats the platform default.
+        assert!(resolve_mouse_enabled_with(Some(true), false, None, true));
+        assert!(!resolve_mouse_enabled_with(Some(false), false, None, false));
+        // Per-run overrides always force mouse off.
+        assert!(!resolve_mouse_enabled_with(Some(true), true, None, false));
+        assert!(!resolve_mouse_enabled_with(
+            Some(true),
+            false,
+            Some("1"),
+            false
+        ));
+        assert!(!resolve_mouse_enabled_with(
+            Some(true),
+            false,
+            Some("true"),
+            false
+        ));
+        assert!(resolve_mouse_enabled_with(
+            Some(true),
+            false,
+            Some("0"),
+            false
+        ));
+    }
+
+    #[test]
+    fn mouse_setting_persists_in_nested_terminal_block_and_roundtrips() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.mouse(), None);
+        settings.terminal = Some(TerminalSettings {
+            mouse: Some(false),
+            ..Default::default()
+        });
+        assert_eq!(settings.mouse(), Some(false));
+        let parsed: Settings =
+            serde_json::from_str(r#"{ "terminal": { "mouse": true } }"#).unwrap();
+        assert_eq!(parsed.mouse(), Some(true));
     }
 
     #[test]

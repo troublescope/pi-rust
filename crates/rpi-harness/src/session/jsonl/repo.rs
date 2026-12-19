@@ -620,6 +620,11 @@ impl JsonlSessionRepo {
         }
 
         let created_at = self.clock.now_ms();
+        let sessions_root = self.root().await?;
+        file_result(
+            self.fs.create_dir(&sessions_root, true, None).await,
+            "Failed to create sessions root",
+        )?;
         let session_directory = self.session_directory(&cwd).await?;
         let path = file_result(
             self.fs

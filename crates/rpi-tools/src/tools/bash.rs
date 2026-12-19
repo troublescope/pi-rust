@@ -133,15 +133,11 @@ impl BashTool {
         Tool {
             name: "bash".to_string(),
             description: format!(
-                "Execute a Bash command in the current working directory using Bash/POSIX syntax, even on Windows. PowerShell cmdlets (Get-ChildItem, Select-Object, Select-String) are not valid here; use ls, find, rg, and POSIX pipelines instead. Returns stdout and \
-                 stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {kb}KB \
-                 (whichever is hit first). If truncated, full output is saved to a temp file. \
-                 Defaults to a {default_timeout}-second timeout; provide timeout in seconds to override it. \
-                 A non-zero exit code is a command result: probe commands such as grep (no match) or \
-                 git config --get (missing key) legitimately return 1. Read the output before deciding \
-                 whether to retry; details carries exit_code and failure_kind. \
-                 Always pass `description`: a concise 5-10 word summary of the command's purpose \
-                 (e.g. \"Run the test suite\"); hosts show it in the collapsed tool row.",
+                "Run a Bash/POSIX command in cwd (also on Windows). Merges stdout/stderr, strips ANSI, \
+                 keeps the last {DEFAULT_MAX_LINES} lines/{kb}KB and saves the full log to a temp file. \
+                 Defaults to a {default_timeout}-second timeout; pass timeout to override. A non-zero exit \
+                 is a command result: check exit_code/failure_kind before retrying. Pass description \
+                 (5-10 words).",
                 kb = DEFAULT_MAX_BYTES / 1024
             ),
             parameters: rpi_ai::types::Schema::new(params),

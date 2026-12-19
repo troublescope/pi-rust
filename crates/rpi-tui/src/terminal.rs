@@ -4,6 +4,7 @@
 //! using crossterm.
 
 use std::io::{self, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -141,6 +142,11 @@ pub trait Terminal: Send + Sync {
     /// Disable mouse events.
     fn disable_mouse(&self);
 
+    /// Configure whether mouse tracking is allowed for this session.
+    /// Default no-op for virtual/host terminals; ProcessTerminal stores it so
+    /// `enable_mouse` becomes a no-op when disabled.
+    fn set_mouse_enabled(&self, _enabled: bool) {}
+
     /// Enter terminal raw mode (required for `event::read()` to deliver
     /// individual key events without line buffering). Pairs with
     /// [`Terminal::stop`], which exits raw mode.
@@ -202,6 +208,7 @@ pub trait Terminal: Send + Sync {
 pub struct ProcessTerminal {
     info: Mutex<TerminalInfo>,
     running: Mutex<bool>,
+    mouse_enabled: AtomicBool,
     writer: Mutex<Box<dyn Write + Send + Sync>>,
     #[cfg(windows)]
     mouse_captured: Mutex<bool>,
@@ -238,6 +245,7 @@ impl ProcessTerminal {
         Self {
             info: Mutex::new(info),
             running: Mutex::new(false),
+            mouse_enabled: AtomicBool::new(mouse_tracking_enabled_by_default()),
             writer: Mutex::new(Box::new(io::stdout())),
             #[cfg(windows)]
             mouse_captured: Mutex::new(false),
@@ -257,7 +265,7 @@ impl ProcessTerminal {
     }
 
     fn configure_mouse_tracking(&self) {
-        if mouse_tracking_enabled_by_default() {
+        if self.mouse_enabled.load(Ordering::Acquire) {
             self.enable_mouse();
         } else {
             self.disable_mouse();
@@ -323,6 +331,28 @@ impl Default for ProcessTerminal {
     }
 }
 
+impl Drop for ProcessTerminal {
+    fn drop(&mut self) {
+        let running = self.running.lock().map(|value| *value).unwrap_or(false);
+        if running {
+            // Best-effort terminal cleanup if the process exits with a live
+            // terminal object instead of going through an explicit stop().
+            #[cfg(not(windows))]
+            self.write("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
+            #[cfg(windows)]
+            if *self
+                .mouse_captured
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+            {
+                let mut writer = self.writer.lock().unwrap_or_else(|p| p.into_inner());
+                let _ = crossterm::execute!(&mut *writer, event::DisableMouseCapture);
+            }
+            self.flush();
+        }
+    }
+}
+
 impl Terminal for ProcessTerminal {
     fn info(&self) -> TerminalInfo {
         self.info.lock().map(|i| i.clone()).unwrap_or_default()
@@ -362,6 +392,9 @@ impl Terminal for ProcessTerminal {
     }
 
     fn enable_mouse(&self) {
+        if !self.mouse_enabled.load(Ordering::Acquire) {
+            return;
+        }
         #[cfg(windows)]
         {
             let mut captured = self
@@ -379,6 +412,10 @@ impl Terminal for ProcessTerminal {
         #[cfg(not(windows))]
         // Enable mouse tracking (SGR mode)
         self.write("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+    }
+
+    fn set_mouse_enabled(&self, enabled: bool) {
+        self.mouse_enabled.store(enabled, Ordering::Release);
     }
 
     fn disable_mouse(&self) {

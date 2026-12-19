@@ -85,6 +85,12 @@ pub(crate) async fn run_driver_tui_with_echo<D: SessionDriver>(
         false,
         None,
     ));
+    let mouse_enabled = crate::settings::resolve_mouse_enabled(
+        &crate::settings::load_settings().unwrap_or_default(),
+        false,
+    );
+    tui.set_mouse_enabled(mouse_enabled);
+    let _terminal_guard = crate::terminal_guard::TerminalGuard::install(&tui);
     crate::transcript_navigation::install(&tui, keybindings.clone());
     tui.set_layout_root(Some(root));
     tui.set_focus(Some(editor.clone()));
@@ -174,6 +180,7 @@ async fn run_loop<D: SessionDriver>(
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (dialog_tx, mut dialog_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut dialogs = ShellDialogs::new(dialog_tx);
+    let mut termination = Box::pin(crate::terminal_guard::wait_for_termination_signal());
     loop {
         dialogs.sync_view(editor_slot, editor, tui);
         tokio::select! {
@@ -218,7 +225,7 @@ async fn run_loop<D: SessionDriver>(
                         tui.request_render(false);
                     }
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        crate::key_trace::key(&key, "driver-tui");
+                        crate::key_trace::key(&key, "raw driver-tui");
                         if is_ctrl(&key, 'c') {
                             let had_dialog = dialogs.has_active();
                             for cancel in dialogs.clear() {
@@ -231,7 +238,12 @@ async fn run_loop<D: SessionDriver>(
                                 break;
                             }
                         } else if !dialogs.handle_key(key)
-                            && !crate::transcript_navigation::handle_key(tui, keybindings, &key) {
+                            && !crate::transcript_navigation::handle_key(
+                                tui,
+                                keybindings,
+                                &key,
+                                editor.get_text().is_empty(),
+                            ) {
                             editor.handle_key(key);
                         }
                         tui.request_render(false);
@@ -265,6 +277,10 @@ async fn run_loop<D: SessionDriver>(
                         Err(error) => view.add_notice(&format!("error: {error}")),
                     }
                 }
+            }
+            _ = termination.as_mut() => {
+                crate::terminal_guard::disable_active_mouse();
+                break;
             }
             _ = ticker.tick() => {
                 // Size watchdog: an event can be missed (or arrive before the

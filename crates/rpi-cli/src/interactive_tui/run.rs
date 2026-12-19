@@ -585,7 +585,7 @@ pub(super) fn is_remote_session() -> bool {
 pub(super) fn linux_needs_osc52_clipboard() -> bool {
     cfg!(target_os = "linux")
         && std::env::var_os("DISPLAY").is_none_or(|value| value.is_empty())
-        && std::env::var_os("TERMUX_VERSION").is_none_or(|value| value.is_empty())
+        && !rpi_tools::is_termux()
 }
 
 /// An attachment advertises its OSC 52 limit for SSH and Linux clients without

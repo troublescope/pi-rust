@@ -9,6 +9,7 @@ use crate::session::{
 use rpi_tools::env::{FileContent, FileSystem};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -95,6 +96,13 @@ impl JsonlProgressStore {
     }
     async fn initialize_inner(&self, exclusive: bool) -> SessionResult<()> {
         let mut state = self.state.lock().await;
+        if let Some(parent) = Path::new(&self.path).parent() {
+            let parent = parent.to_string_lossy();
+            file_result(
+                self.fs.create_dir(&parent, true, None).await,
+                &format!("create progress directory for {}", self.path),
+            )?;
+        }
         let progress = ProgressState::default();
         let bytes = self.checkpoint(&progress)?;
         let length = bytes.len() as u64;
@@ -105,7 +113,7 @@ impl JsonlProgressStore {
                 self.fs
                     .write_new_file(&self.path, FileContent::Bytes(bytes), None)
                     .await,
-                "exclusively initialize progress companion",
+                &format!("exclusively initialize progress companion {}", self.path),
             )?;
             file_result(
                 self.fs.sync_file_and_parent(&self.path, None).await,
@@ -116,7 +124,7 @@ impl JsonlProgressStore {
                 self.fs
                     .write_file(&self.path, FileContent::Bytes(bytes), None)
                     .await,
-                "initialize progress companion",
+                &format!("initialize progress companion {}", self.path),
             )?;
             file_result(
                 self.fs.sync_file(&self.path, false, None).await,

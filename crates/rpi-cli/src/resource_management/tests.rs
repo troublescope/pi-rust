@@ -587,7 +587,7 @@ fn staged_native_snapshot_is_signed_and_inventory_describes_the_copy() {
         inventory(&staged).unwrap(),
         "the returned inventory must describe the staged bytes"
     );
-    let out = std::process::Command::new("/usr/bin/codesign")
+    let out = std::process::Command::new("codesign")
         .args(["-d", "--verbose=4"])
         .arg(&staged)
         .output()

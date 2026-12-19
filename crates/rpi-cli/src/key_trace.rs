@@ -1,10 +1,10 @@
 //! Env-gated key-event tracing for diagnosing terminal input problems
 //! (remote/mobile clients, "Enter inserted a newline", paste-vs-typed Enter…).
 //!
-//! Enable with `RPI_DEBUG_KEYS=1` (appends to `<temp>/rpi-keys.log`) or
-//! `RPI_DEBUG_KEYS=<path>` to pick the file. Every key the TUI dispatches is
-//! appended as one line — wall clock, key code, modifiers, event kind, plus a
-//! caller-supplied note (the paste-burst decision, for example):
+//! Enable with `RPI_KEYDEBUG=1` (or the legacy `RPI_DEBUG_KEYS=1`; appends to
+//! `<temp>/rpi-keys.log`) or `RPI_KEYDEBUG=<path>` to pick the file. Every raw
+//! key event the TUI receives is appended as one line — wall clock, key code,
+//! modifiers, event kind, plus a caller-supplied note:
 //!
 //! ```text
 //! 2026-09-24T12:00:01.234Z code=Char('h') mods=NONE kind=Press
@@ -33,7 +33,10 @@ fn target() -> Option<&'static std::path::PathBuf> {
     static TARGET: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     TARGET
         .get_or_init(|| {
-            let value = std::env::var("RPI_DEBUG_KEYS").ok()?;
+            let value = std::env::var("RPI_KEYDEBUG")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| std::env::var("RPI_DEBUG_KEYS").ok())?;
             let value = value.trim();
             if value.is_empty() || value == "0" {
                 return None;

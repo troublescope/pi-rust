@@ -89,8 +89,9 @@ class RefreshTests(unittest.TestCase):
                 self.assertNotIn("{date}", text)
                 self.assertIn('src="https://assets.bigfisharc.cn/images/support/tg.png"', text)
                 self.assertNotIn('src="docs/images/tg.png"', text)
-                self.assertIn("https://contrib.rocks/image?repo=bigfish1913/pi-rust", text)
-                self.assertIn("https://github.com/bigfish1913/pi-rust/graphs/contributors", text)
+                repository = os.environ.get("GITHUB_REPOSITORY", "bigfish1913/pi-rust")
+                self.assertIn(f"https://contrib.rocks/image?repo={repository}", text)
+                self.assertIn(f"https://github.com/{repository}/graphs/contributors", text)
 
 
 pr_spec = importlib.util.spec_from_file_location(

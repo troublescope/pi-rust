@@ -316,22 +316,12 @@ impl OsExecutionEnv {
         {
             windows_probe_bash().await
         }
-        // POSIX.
+        // POSIX (Termux: $PREFIX/bin/bash, then PATH lookup; never assume /bin).
         #[cfg(not(windows))]
         {
-            if std::path::Path::new("/bin/bash").is_file() {
-                return Ok(bash_shell_config(PathBuf::from("/bin/bash")));
+            if let Some(shell) = crate::resolve_posix_shell() {
+                return Ok(bash_shell_config(shell));
             }
-            // `which bash` fallback.
-            if let Some(found) =
-                run_command("which", &["bash"], std::time::Duration::from_millis(5000)).await
-            {
-                let trimmed = found.trim();
-                if !trimmed.is_empty() && std::path::Path::new(trimmed).is_file() {
-                    return Ok(bash_shell_config(PathBuf::from(trimmed)));
-                }
-            }
-            // sh fallback.
             Ok(bash_shell_config(PathBuf::from("sh")))
         }
     }
@@ -563,6 +553,7 @@ async fn windows_probe_bash() -> Result<ShellConfig, ExecutionError> {
 /// Run a quick command, capture stdout, with a timeout. Mirrors `runCommand`
 /// (used only by shell detection). Returns `None` on spawn failure / timeout /
 /// empty stdout.
+#[cfg(windows)]
 async fn run_command(cmd: &str, args: &[&str], timeout: std::time::Duration) -> Option<String> {
     let mut command = tokio::process::Command::new(cmd);
     command.args(args);
@@ -1439,6 +1430,33 @@ async fn read_cancellable(
 
 /// Observe cancellation immediately before opening the destination. Once
 /// truncation can begin, wait for the write and report its actual I/O result.
+fn resolve_write_target(path: &Path) -> std::io::Result<PathBuf> {
+    let mut current = path.to_path_buf();
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let link = std::fs::read_link(&current)?;
+                current = if link.is_absolute() {
+                    link
+                } else {
+                    current
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(link)
+                };
+            }
+            Ok(_) => return Ok(current),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(current),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "too many levels of symbolic links",
+    ))
+}
+
 async fn write_cancellable(
     path: PathBuf,
     content: FileContent,
@@ -1450,9 +1468,31 @@ async fn write_cancellable(
         let path = task_path.to_string_lossy();
         check_cancel_file(cancel.as_ref(), Some(&path))?;
         let write = || -> std::io::Result<()> {
-            let mut file = std::fs::File::create(&task_path)?;
-            file.write_all(content.as_bytes())?;
-            file.flush()
+            let target_path = resolve_write_target(&task_path)?;
+            let parent = target_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            std::fs::create_dir_all(parent)?;
+            let existing_permissions = match std::fs::metadata(&target_path) {
+                Ok(metadata) => {
+                    // Preserve direct-write permission semantics: prove the
+                    // existing target is writable before replacing it, and
+                    // keep its permission bits on the replacement file.
+                    std::fs::OpenOptions::new().write(true).open(&target_path)?;
+                    Some(metadata.permissions())
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            temp.write_all(content.as_bytes())?;
+            temp.as_file_mut().flush()?;
+            if let Some(permissions) = existing_permissions {
+                temp.as_file().set_permissions(permissions)?;
+            }
+            temp.persist(&target_path).map_err(|error| error.error)?;
+            Ok(())
         };
         write().map_err(|error| io_to_file_error(error, Some(&path)))
     })

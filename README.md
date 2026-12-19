@@ -10,10 +10,10 @@
 [![downloads](https://img.shields.io/crates/d/rpi-cli.svg)](https://crates.io/crates/rpi-cli)
 [![docs.rs](https://docs.rs/rpi-cli/badge.svg)](https://docs.rs/rpi-cli)
 [![license](https://img.shields.io/crates/l/rpi-cli.svg)](#license)
-[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#install)
-[![CI](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/bigfish1913/pi-rust/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/bigfish1913/pi-rust?style=flat)](https://github.com/bigfish1913/pi-rust/stargazers)
-[![Latest release](https://img.shields.io/github/v/release/bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/releases/latest)
+[![MSRV](https://img.shields.io/badge/MSRV-1.88-blue.svg)](#installation)
+[![CI](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml/badge.svg)](https://github.com/troublescope/pi-rust/actions/workflows/termux-native.yml)
+[![GitHub stars](https://img.shields.io/github/stars/troublescope/pi-rust?style=flat)](https://github.com/troublescope/pi-rust/stargazers)
+[![Latest release](https://img.shields.io/github/v/release/troublescope/pi-rust)](https://github.com/troublescope/pi-rust/releases/latest)
 [![Best of Agent Harnesses](https://img.shields.io/badge/%F0%9F%8F%86_Best_of-Agent_Harnesses-5ac4bf)](https://github.com/RyanAlberts/best-of-Agent-Harnesses)
 
 `rpi` is a library-first coding-agent runtime written in Rust, plus a terminal
@@ -28,6 +28,98 @@ infrastructure. See [Acknowledgements](#acknowledgements) and [NOTICE](NOTICE)
 for upstream attribution.
 
 [Quick start](#quick-start) · [Website](https://rpi.bigfisharc.cn/) · [Docs](https://rpi.bigfisharc.cn/docs.html) · [Extension catalog and submissions](https://rpi.bigfisharc.cn/packages.html?lang=en) · [rpi-extension](https://github.com/pi-rust/rpi-extension)
+
+## Installation
+
+Prebuilt binaries are published on the
+[Releases](https://github.com/troublescope/pi-rust/releases) page for Linux
+(x86_64 and aarch64) and Termux on Android (aarch64).
+
+### Termux (Android)
+
+**One-liner (recommended):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh
+```
+
+**Manual `.deb` package:**
+
+Download `rpi_<version>_aarch64.deb` from [Releases](https://github.com/troublescope/pi-rust/releases), then install it with:
+
+```bash
+apt install ./rpi_<version>_aarch64.deb
+# or: dpkg -i ./rpi_<version>_aarch64.deb
+```
+
+The package installs `/data/data/com.termux/files/usr/bin/rpi`.
+
+**Build from source in Termux:**
+
+```bash
+pkg install rust clang make sqlite
+git clone https://github.com/troublescope/pi-rust.git
+cd pi-rust
+cargo build --release --locked
+./target/release/rpi --version
+```
+
+### Linux
+
+**One-liner:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh
+```
+
+This installs to `~/.local/bin/rpi` (make sure `~/.local/bin` is on `PATH`).
+Set `RPI_VERSION=v<version>` to install a specific release.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | RPI_VERSION=v1.3.0 sh
+```
+
+**Manual tarball install:**
+
+Download the tarball for your architecture from [Releases](https://github.com/troublescope/pi-rust/releases):
+
+- `rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz`
+- `rpi-v<version>-aarch64-unknown-linux-gnu.tar.gz`
+
+```bash
+tar -xzf rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz
+mkdir -p ~/.local/bin
+install -m 755 rpi ~/.local/bin/rpi
+```
+
+### Verify the installation
+
+```bash
+rpi --version
+```
+
+Verify the downloaded asset against the release checksums:
+
+```bash
+curl -LO https://github.com/troublescope/pi-rust/releases/download/v<version>/SHA256SUMS
+grep "rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz" SHA256SUMS | sha256sum -c -
+```
+
+### Termux notes
+
+- If tapping the screen does not open the on-screen keyboard, turn off
+  **Settings > Mouse support** in `/settings`, or launch with `rpi --no-mouse`
+  (or `NO_MOUSE=1`).
+- If keys or extra-key rows misbehave, run `RPI_KEYDEBUG=1 rpi` and inspect
+  `$TMPDIR/rpi-keys.log` (or pass `RPI_KEYDEBUG=/path/to/log`). The log records
+  raw key events off-screen.
+
+### Uninstall
+
+- Termux one-liner or source install: `rm -f "$PREFIX/bin/rpi"`
+- Termux `.deb` package: `apt remove rpi` (or `dpkg -r rpi`)
+- Linux: `rm -f ~/.local/bin/rpi`
+- Optional configuration and sessions: `rm -rf ~/.rpi`
 
 ## Host mode
 
@@ -75,41 +167,14 @@ embedded agent, and ship the same code as a `cdylib` plugin that the global `rpi
 loads. See [`docs/agent/project-structure.md`](docs/agent/project-structure.md) for the recommended
 project layout.
 
-## Install
+## Additional installers
 
-**Prebuilt binary** (no Rust toolchain needed):
+**From crates.io** (requires Rust 1.88+):
 
 ```bash
-(
-  script=$(mktemp) || exit 1
-  trap 'rm -f "$script"' EXIT
-  curl -fsSL --proto '=https' --proto-redir '=https' \
-    --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 \
-    https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.sh -o "$script" ||
-  curl -fsSL --proto '=https' --proto-redir '=https' \
-    --retry 2 --retry-max-time 30 --connect-timeout 10 --max-time 30 -H 'Accept: application/vnd.github.raw+json' \
-    'https://api.github.com/repos/bigfish1913/pi-rust/contents/scripts/install.sh?ref=main' -o "$script" || exit 1
-  sh "$script"
-)
+cargo install rpi-cli
+rpi --version
 ```
-
-If the latest-release lookup fails, pass `--version VERSION` to skip it.
-
-Verifies the published SHA-256 checksum and installs to `/usr/local/bin` or
-`~/.local/bin`. Preview first with `--dry-run`.
-
-With curl installed, pass `--cdn https://mirror.example` to the script to use a trusted release mirror. The mirror must serve the archive and checksum under `rpi/releases/vVERSION/` over HTTPS, including any redirects.
-
-On **Windows (x64)**, run in PowerShell 5.1 or later:
-
-```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/bigfish1913/pi-rust/main/scripts/install.ps1).Content))
-```
-
-Verifies the published SHA-256 checksum and installs to
-`$env:LOCALAPPDATA\Programs\rpi`. Follow the printed instructions to add it to
-PATH, then run `rpi --version`. Append `-DryRun` to preview, or use
-`-Version <version>` and `-Dir 'C:\Tools\rpi'` to select a version and directory.
 
 **From npm** (requires Node.js 20+; no Rust toolchain needed):
 
@@ -118,17 +183,8 @@ npm install -g --foreground-scripts @bigfishnpm/rpi
 rpi --version
 ```
 
-Use `--foreground-scripts` to see the TUI installation messages.
-The npm installer downloads the matching GitHub Release binary and verifies both
-archive and executable SHA-256 checksums pinned in the package. It supports macOS
-(x64/ARM64), Windows (x64), and Linux (x64 glibc/musl and ARM64 glibc).
-
-**From crates.io** (requires Rust 1.88+):
-
-```bash
-cargo install rpi-cli
-rpi --version
-```
+The npm installer downloads the matching GitHub release binary and verifies its
+checksums. It supports macOS, Windows, and Linux.
 
 **Package managers:**
 
@@ -161,7 +217,7 @@ On older hosts, check `rpi install --help` and `rpi --help` for supported comman
 **From source:**
 
 ```bash
-git clone https://github.com/bigfish1913/pi-rust.git
+git clone https://github.com/troublescope/pi-rust.git
 cd pi-rust && cargo run -p minimal   # offline agent, no API key required
 ```
 
@@ -632,7 +688,7 @@ machine. See [`docs/remote/user-guide.md`](docs/remote/user-guide.md).
 
 | | |
 | --- | --- |
-| Current release | **[1.3.0](https://github.com/bigfish1913/pi-rust/releases)** (eleven workspace crates, one shared version) |
+| Current release | **[1.3.0](https://github.com/troublescope/pi-rust/releases)** (eleven workspace crates, one shared version) |
 | Stability | `rpi-ai`, `rpi-agent`, `rpi-tools`, `rpi-harness`, `rpi-plugin-sdk` are the intended stable surface |
 | MSRV | 1.88 |
 | Platforms | Linux (GNU and musl), macOS, Windows (CI runs the suite on Linux) |
@@ -727,12 +783,12 @@ Please open an issue if the group invitation expires.</sub>
 
 ## Star history
 
-[![Star History Chart](https://api.star-history.com/svg?repos=bigfish1913/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#bigfish1913/pi-rust&pi-rust/rpi-extension&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=troublescope/pi-rust,pi-rust/rpi-extension&type=Date)](https://www.star-history.com/#troublescope/pi-rust&pi-rust/rpi-extension&Date)
 
 ## Contributors
 
 Thank you to everyone who contributes code, documentation, bug reports and ideas.
 
-[![Contributors to pi-rust](https://contrib.rocks/image?repo=bigfish1913/pi-rust)](https://github.com/bigfish1913/pi-rust/graphs/contributors)
+[![Contributors to pi-rust](https://contrib.rocks/image?repo=troublescope/pi-rust)](https://github.com/troublescope/pi-rust/graphs/contributors)
 
-[View the full contributor list](https://github.com/bigfish1913/pi-rust/graphs/contributors) · [How to contribute](CONTRIBUTING.md)
+[View the full contributor list](https://github.com/troublescope/pi-rust/graphs/contributors) · [How to contribute](CONTRIBUTING.md)

@@ -344,7 +344,7 @@ async fn capabilities_four_combinations_keep_disk_and_buffer_separate() {
             .await
             .unwrap(),
         );
-        assert_eq!(read, if read_text { "buffer" } else { "disk" });
+        assert_eq!(read, if read_text { "1\tbuffer" } else { "1\tdisk" });
         let write = run(
             create_write_tool(&ctx),
             serde_json::json!({"path":"buffer", "content":"written"}),
@@ -424,7 +424,7 @@ async fn ranged_read_offset_once_sentinel_eof_zero_and_default_cap() {
         .await
         .unwrap(),
     );
-    assert!(text.starts_with("two\n\n["));
+    assert!(text.starts_with("2\ttwo\n\n["));
     assert!(text.contains("offset=3"));
     assert!(text.contains("total line count unknown"));
     assert!(matches!(
@@ -446,7 +446,7 @@ async fn ranged_read_offset_once_sentinel_eof_zero_and_default_cap() {
             .await
             .unwrap()
         ),
-        "four"
+        "4\tfour"
     );
     assert_eq!(
         output(
@@ -519,7 +519,7 @@ async fn blank_line_pages_advance_without_skipping_at_the_byte_boundary() {
                 .await
                 .unwrap()
         ),
-        "\n"
+        "1\t\n"
     );
 }
 

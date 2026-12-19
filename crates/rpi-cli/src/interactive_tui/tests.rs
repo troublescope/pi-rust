@@ -973,6 +973,7 @@ fn settings_menu_covers_the_wired_settings_surface() {
             "cache-miss-notices",
             "quiet-startup",
             "collapse-changelog",
+            "mouse",
             "terminal-progress",
             "fullscreen-copy-on-select",
             "double-escape-action",
@@ -1330,6 +1331,7 @@ fn tui_startup_settings_read_native_nested_terminal_block() {
             show_images: Some(false),
             show_terminal_progress: Some(false),
             clear_on_shrink: None,
+            mouse: None,
         }),
         ..Default::default()
     };
@@ -1347,6 +1349,7 @@ fn tui_startup_settings_flat_keys_win_over_nested_terminal_block() {
             show_images: Some(false),
             show_terminal_progress: None,
             clear_on_shrink: None,
+            mouse: None,
         }),
         ..Default::default()
     };

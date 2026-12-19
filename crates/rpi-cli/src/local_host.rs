@@ -937,7 +937,7 @@ mod tests {
     fn long_host_directories_fall_back_to_a_bindable_short_socket() {
         let root = tempfile::Builder::new()
             .prefix("rh-long-")
-            .tempdir_in("/tmp")
+            .tempdir()
             .unwrap();
         let long = root.path().join("d".repeat(80));
         std::fs::create_dir_all(&long).unwrap();
@@ -945,7 +945,7 @@ mod tests {
         assert!(SocketAddr::from_pathname(directory.join("rpc.sock")).is_err());
 
         let socket = socket_path(&directory).unwrap();
-        assert!(socket.starts_with("/tmp"));
+        assert!(socket.starts_with(std::env::temp_dir()));
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         drop(listener);
         std::fs::remove_file(&socket).unwrap();

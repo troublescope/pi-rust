@@ -52,3 +52,21 @@ jobs:
           [ -n "$NDK" ] && [ -d "$NDK" ] || { echo "Android NDK not found"; exit 1; }
           export ANDROID_NDK_HOME="$NDK"
           cargo ndk -t arm64-v8a check --workspace --locked
+
+  termux-docker:
+    name: Termux Docker build and smoke
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: termux-docker
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/rpi-termux-docker/cargo
+          key: termux-docker-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: termux-docker-cargo-${{ runner.os }}-
+      - name: Build and test inside Termux Docker
+        run: ./scripts/test-termux-docker.sh

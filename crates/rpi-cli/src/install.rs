@@ -1707,7 +1707,7 @@ pub(crate) fn resign_staged_native(path: &Path) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
-    let out = std::process::Command::new("/usr/bin/codesign")
+    let out = std::process::Command::new("codesign")
         // Pin the identifier: `--sign -` otherwise derives it from the file NAME,
         // so the same bytes staged under different names sign to different bytes.
         .args(["--force", "--sign", "-", "--identifier", "com.rpi.native"])
@@ -2496,7 +2496,7 @@ mod tests {
         // Any real Mach-O: the copy gets a fresh mtime and a stale signature.
         std::fs::copy("/bin/cp", &stage).unwrap();
         resign_staged_native(&stage).unwrap();
-        let out = std::process::Command::new("/usr/bin/codesign")
+        let out = std::process::Command::new("codesign")
             .args(["-d", "--verbose=4"])
             .arg(&stage)
             .output()

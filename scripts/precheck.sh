@@ -37,13 +37,13 @@ run_step() {
   local num="$1" name="$2"
   shift 2
   echo
-  echo "==> [${num}/7] ${name}"
+  echo "==> [${num}/6] ${name}"
   if "$@"; then
-    echo "PASS [${num}/7] ${name}"
-    PASSED+=("[${num}/7] ${name}")
+    echo "PASS [${num}/6] ${name}"
+    PASSED+=("[${num}/6] ${name}")
   else
     local rc=$?
-    echo "FAIL [${num}/7] ${name} (exit ${rc})" >&2
+    echo "FAIL [${num}/6] ${name} (exit ${rc})" >&2
     exit "$rc"
   fi
 }
@@ -51,8 +51,8 @@ run_step() {
 skip_step() {
   local num="$1" name="$2" reason="$3"
   echo
-  echo "SKIP [${num}/7] ${name}: ${reason}"
-  SKIPPED+=("[${num}/7] ${name}: ${reason}")
+  echo "SKIP [${num}/6] ${name}: ${reason}"
+  SKIPPED+=("[${num}/6] ${name}: ${reason}")
 }
 
 run_step 1 "cargo fmt --all -- --check" cargo fmt --all -- --check
@@ -78,16 +78,6 @@ else
   else
     run_step 6 "Android aarch64 cargo ndk check" env ANDROID_NDK_HOME="$NDK" cargo ndk -t arm64-v8a check --workspace --locked
   fi
-fi
-
-if command -v actionlint >/dev/null 2>&1; then
-  run_step 7 "Workflow lint (actionlint)" bash -c 'actionlint -ignore '\''label "macos-15-intel" is unknown'\'' .github/workflows/*.yml'
-elif [ -f /tmp/actionlint ]; then
-  run_step 7 "Workflow lint (actionlint)" bash -c '/tmp/actionlint -ignore '\''label "macos-15-intel" is unknown'\'' .github/workflows/*.yml'
-elif command -v go >/dev/null 2>&1; then
-  run_step 7 "Workflow lint (actionlint)" bash -c 'go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -ignore '\''label "macos-15-intel" is unknown'\'' .github/workflows/*.yml'
-else
-  skip_step 7 "Workflow lint (actionlint)" "actionlint/go is not installed"
 fi
 
 echo

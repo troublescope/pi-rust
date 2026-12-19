@@ -92,6 +92,7 @@ mod transcript_projection;
 pub mod transcript_view;
 pub mod trust;
 pub mod tui_shell;
+mod terminal_guard;
 pub mod updates;
 
 /// One session's agent home (auth/models/settings/trust, resources, sessions).

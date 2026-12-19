@@ -211,6 +211,19 @@ pub(super) fn settings_menu_items(
         .with_description("Show a compact upgrade notice (applies on restart)")
         .with_values(&["true", "false"]),
         SettingItem::new(
+            "mouse",
+            "Mouse support",
+            bool_setting_value(
+                settings
+                    .mouse()
+                    .unwrap_or_else(|| crate::settings::default_mouse_enabled_for(rpi_tools::is_termux())),
+            ),
+        )
+        .with_description(
+            "Turn off if the on-screen keyboard does not open on tap (Termux) (restart required)",
+        )
+        .with_values(&["true", "false"]),
+        SettingItem::new(
             "terminal-progress",
             "Terminal progress",
             bool_setting_value(settings.show_terminal_progress().unwrap_or(true)),
@@ -344,6 +357,11 @@ pub(super) fn apply_setting_change(
         }
         "collapse-changelog" => {
             settings.collapse_changelog = Some(as_bool());
+            None
+        }
+        "mouse" => {
+            let terminal = settings.terminal.get_or_insert_with(Default::default);
+            terminal.mouse = Some(as_bool());
             None
         }
         "terminal-progress" => {

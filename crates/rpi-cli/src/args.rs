@@ -168,6 +168,8 @@ pub struct Args {
     pub native_tui: bool,
     /// `--tui-footer full|context|hidden|auto` controls the built-in footer.
     pub tui_footer: TuiFooter,
+    /// `--no-mouse`: disable terminal mouse tracking for this run (also NO_MOUSE=1).
+    pub no_mouse: bool,
 
     /// `--list-models [search]`: list the merged model catalog and exit.
     /// `Some("")` represents the bare flag; `None` means absent.
@@ -431,6 +433,7 @@ pub(crate) fn parse_startup_args(args: &[String], package: bool) -> Args {
                 | "-a"
                 | "--no-approve"
                 | "-na"
+                | "--no-mouse"
                 | "--offline"
                 | "--no-native-durable"
                 | "--no-session"
@@ -570,6 +573,7 @@ pub(crate) fn parse_startup_args(args: &[String], package: bool) -> Args {
                 }
             }
             "--no-session" => result.no_session = true,
+            "--no-mouse" => result.no_mouse = true,
             "--no-tools" | "-nt" => result.no_tools = true,
             "--no-builtin-tools" | "-nbt" => result.no_builtin_tools = true,
             // `--native-durable` remains accepted for scripts during the
@@ -1016,6 +1020,7 @@ pub fn print_help() {
   --native-tui                   Use the deprecated built-in TUI for this launch
   --tui-mode <mode>              TUI buffer: regular or fullscreen (macOS default: regular)
   --tui-footer <mode>            Native TUI footer: full (default), context, hidden, or auto
+  --no-mouse                     Disable terminal mouse tracking for this run (also NO_MOUSE=1)
   --list-models [search]         List available models (with optional fuzzy search)
   --offline                      Disable startup network operations (same as RPI_OFFLINE=1)
   --export <file>                Export a JSONL session to HTML and exit

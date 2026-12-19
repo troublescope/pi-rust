@@ -1302,6 +1302,20 @@ pub(crate) async fn interactive_tui_with_terminal(
         );
     // ---- TUI + containers ----
     let tui = Arc::new(TuiAltScreen::new(terminal.output(), true, None));
+    let mouse_enabled = crate::settings::resolve_mouse_enabled_from_settings(
+        &saved_settings,
+        &project_settings,
+        project_trusted,
+        args.no_mouse,
+    );
+    tui.set_mouse_enabled(mouse_enabled);
+    let _terminal_guard = crate::terminal_guard::TerminalGuard::install(&tui);
+    let signal_tx = tx.clone();
+    let signal_task = tokio::spawn(async move {
+        crate::terminal_guard::wait_for_termination_signal().await;
+        crate::terminal_guard::disable_active_mouse();
+        let _ = signal_tx.send(TuiMessage::Exit);
+    });
     // Plugin `ask_user` prompts (runtime action 17). Attaching marks this
     // session as interactive so a detached/headless host fails loudly instead
     // of returning a fabricated answer. The mailbox is session-scoped (held in
@@ -4219,6 +4233,8 @@ pub(crate) async fn interactive_tui_with_terminal(
     if let Some(key_handle) = key_handle {
         let _ = key_handle.await;
     }
+    signal_task.abort();
+    let _ = signal_task.await;
     tick_handle.abort();
     let _ = tick_handle.await;
     if let Some(handle) = drain_handle {

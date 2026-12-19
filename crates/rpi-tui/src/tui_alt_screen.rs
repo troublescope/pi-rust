@@ -226,6 +226,7 @@ pub struct TuiAltScreen {
     /// global, which a second screen, a reconnect, or a terminal restart would
     /// silently invalidate.
     kitty_uploads: Mutex<crate::terminal_image::KittyUploads>,
+    mouse_enabled: AtomicBool,
 }
 
 /// Locate the old live-screen boundary in a revised logical document. The
@@ -407,6 +408,7 @@ impl TuiAltScreen {
             selection: crate::selection::SelectionState::new(),
             thinking_regions: Mutex::new(Vec::new()),
             kitty_uploads: Mutex::new(crate::terminal_image::KittyUploads::new()),
+            mouse_enabled: AtomicBool::new(true),
         }
     }
 
@@ -618,6 +620,28 @@ impl TuiAltScreen {
             return scroll.is_following_end();
         }
         self.stick_to_bottom.lock().map(|s| *s).unwrap_or(true)
+    }
+
+    /// Configure whether this screen may capture the mouse. Disabled keeps
+    /// taps free for the terminal (Termux soft keyboard) and always writes the
+    /// mouse-reset sequence so a prior capture cannot linger.
+    pub fn set_mouse_enabled(&self, enabled: bool) {
+        self.mouse_enabled.store(enabled, Ordering::Release);
+        if let Ok(terminal) = self.terminal.lock() {
+            terminal.set_mouse_enabled(enabled);
+            if !enabled {
+                terminal.disable_mouse();
+                terminal.flush();
+            }
+        }
+    }
+
+    /// Best-effort mouse-reset usable from Drop/panic/signal cleanup paths.
+    pub fn disable_mouse_capture(&self) {
+        if let Ok(terminal) = self.terminal.lock() {
+            terminal.disable_mouse();
+            terminal.flush();
+        }
     }
 
     /// Set a clickable label shown while the follow-end primary view is scrolled up.
@@ -1098,8 +1122,9 @@ impl TuiAltScreen {
             self.enter_alt_screen();
         }
         if let Ok(terminal) = self.terminal.lock() {
+            terminal.set_mouse_enabled(self.mouse_enabled.load(Ordering::Acquire));
             terminal.enter_raw_mode();
-            if self.uses_main_screen() {
+            if self.uses_main_screen() || !self.mouse_enabled.load(Ordering::Acquire) {
                 terminal.disable_mouse();
             } else {
                 terminal.enable_mouse();
@@ -1839,6 +1864,7 @@ impl TUI for TuiAltScreen {
         // rely on `start()`). The asynchronous interactive path uses
         // `start_readerless` instead to avoid a competing stdin reader.
         if let Ok(terminal) = self.terminal.lock() {
+            terminal.set_mouse_enabled(self.mouse_enabled.load(Ordering::Acquire));
             terminal.start(
                 Box::new(move |event: InputEvent| {
                     if !*running.lock().unwrap() {
@@ -1848,7 +1874,7 @@ impl TUI for TuiAltScreen {
                 }),
                 Box::new(move || {}),
             );
-            if self.uses_main_screen() {
+            if self.uses_main_screen() || !self.mouse_enabled.load(Ordering::Acquire) {
                 terminal.disable_mouse();
             } else {
                 terminal.enable_mouse();
@@ -1962,10 +1988,12 @@ impl TuiAltScreen {
             self.enter_alt_screen();
         }
         if let Ok(terminal) = self.terminal.lock() {
+            terminal.set_mouse_enabled(self.mouse_enabled.load(Ordering::Acquire));
             terminal.enter_raw_mode();
-            if self.uses_main_screen() {
+            if self.uses_main_screen() || !self.mouse_enabled.load(Ordering::Acquire) {
                 // Give wheel/touchpad gestures back to the terminal emulator;
-                // it can now scroll its native history smoothly.
+                // it can now scroll its native history smoothly, and taps stay
+                // available to the on-screen keyboard when mouse support is off.
                 terminal.disable_mouse();
             } else {
                 // On macOS enter_raw_mode intentionally leaves mouse tracking

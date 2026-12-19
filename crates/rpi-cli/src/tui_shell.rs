@@ -225,7 +225,7 @@ async fn run_loop<D: SessionDriver>(
                         tui.request_render(false);
                     }
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        crate::key_trace::key(&key, "driver-tui");
+                        crate::key_trace::key(&key, "raw driver-tui");
                         if is_ctrl(&key, 'c') {
                             let had_dialog = dialogs.has_active();
                             for cancel in dialogs.clear() {
@@ -238,7 +238,12 @@ async fn run_loop<D: SessionDriver>(
                                 break;
                             }
                         } else if !dialogs.handle_key(key)
-                            && !crate::transcript_navigation::handle_key(tui, keybindings, &key) {
+                            && !crate::transcript_navigation::handle_key(
+                                tui,
+                                keybindings,
+                                &key,
+                                editor.get_text().is_empty(),
+                            ) {
                             editor.handle_key(key);
                         }
                         tui.request_render(false);

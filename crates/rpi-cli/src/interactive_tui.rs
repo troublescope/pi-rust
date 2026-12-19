@@ -2170,10 +2170,13 @@ pub(crate) async fn interactive_tui_with_terminal(
         let mut windows_paste_run = WindowsPasteRun::default();
         if crate::key_trace::enabled() {
             crate::key_trace::note(&format!(
-                "--- rpi TUI key trace start pid={} TERM={} raw_mode={} ---",
+                "--- rpi TUI key trace start pid={} TERM={} raw_mode={} file={} ---",
                 std::process::id(),
                 std::env::var("TERM").unwrap_or_else(|_| "(unset)".to_string()),
                 crossterm::terminal::is_raw_mode_enabled().unwrap_or(false),
+                crate::key_trace::path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
             ));
         }
         loop {
@@ -2453,6 +2456,9 @@ pub(crate) async fn interactive_tui_with_terminal(
                 }
                 continue;
             };
+            // Raw decoded event before any protocol normalization, so a
+            // Termux/touchscreen sequence can be diagnosed from the log.
+            crate::key_trace::key(&key, "raw");
             let key = rpi_tui::terminal::normalize_key_event_with_protocol(
                 key,
                 tui_for_key.terminal().info().supports_kitty_keyboard,
@@ -3170,6 +3176,7 @@ pub(crate) async fn interactive_tui_with_terminal(
                     &tui_for_key,
                     &keybindings_for_key,
                     &key,
+                    true,
                 )
             {
                 continue;

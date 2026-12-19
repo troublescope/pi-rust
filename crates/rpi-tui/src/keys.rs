@@ -189,14 +189,6 @@ pub fn is_symbol_key(key: &str) -> bool {
     SYMBOL_KEYS.contains(&key)
 }
 
-/// Modifier bit flags.
-const MOD_CTRL: u8 = 1;
-const MOD_SHIFT: u8 = 2;
-const MOD_ALT: u8 = 4;
-const MOD_SUPER: u8 = 8;
-#[allow(dead_code)]
-const LOCK_MASK: u8 = 64 + 128; // Caps Lock + Num Lock
-
 /// Parse a key event from terminal input data.
 /// Returns the parsed key if the data represents a key event.
 pub fn parse_key(data: &str) -> Option<Key> {
@@ -281,53 +273,78 @@ fn parse_escape_sequence(data: &str) -> Option<Key> {
     None
 }
 
-/// Parse a CSI sequence.
+/// Decode an xterm/kitty modifier parameter (`1 + bitmask`: 1 shift, 2 alt,
+/// 4 ctrl, 8 super) into [`Modifier`]s.
+fn decode_modifier_param(value: u32) -> Vec<Modifier> {
+    let mask = value.saturating_sub(1);
+    let mut modifiers = Vec::new();
+    if mask & 1 != 0 {
+        modifiers.push(Modifier::Shift);
+    }
+    if mask & 2 != 0 {
+        modifiers.push(Modifier::Alt);
+    }
+    if mask & 4 != 0 {
+        modifiers.push(Modifier::Ctrl);
+    }
+    if mask & 8 != 0 {
+        modifiers.push(Modifier::Super);
+    }
+    modifiers
+}
+
+/// Parse a CSI sequence (arrows with modifiers, Home/End variants, tilde keys,
+/// Kitty CSI-u printable keys).
 fn parse_csi_sequence(data: &str) -> Option<Key> {
     let bytes = data.as_bytes();
+    if bytes.len() < 3 {
+        return None;
+    }
 
-    // Find the final byte (0x40-0x7E)
+    // Find the final byte (0x40-0x7E) after the parameters.
     let final_idx = bytes.iter().rposition(|&b| (0x40..=0x7E).contains(&b))?;
+    if final_idx < 2 {
+        return None;
+    }
     let final_byte = bytes[final_idx];
 
-    // Parse parameters (between [ and final byte)
+    // Parse semicolon-separated parameters; each may carry colon subparams
+    // (Kitty `code;mod:kindu`), so keep the first component of each.
     let params_str = &data[2..final_idx];
     let params: Vec<u32> = params_str
         .split(';')
-        .filter_map(|s| s.parse().ok())
+        .map(|part| part.split(':').next().unwrap_or("").parse().unwrap_or(0))
         .collect();
+    let raw_parts: Vec<&str> = params_str.split(';').collect();
 
-    // Decode modifiers
-    let mut modifiers = Vec::new();
-    if params.len() >= 2 {
-        let mod_byte = params[1] as u8;
-        if mod_byte & MOD_CTRL != 0 {
-            modifiers.push(Modifier::Ctrl);
-        }
-        if mod_byte & MOD_SHIFT != 0 {
-            modifiers.push(Modifier::Shift);
-        }
-        if mod_byte & MOD_ALT != 0 {
-            modifiers.push(Modifier::Alt);
-        }
-        if mod_byte & MOD_SUPER != 0 {
-            modifiers.push(Modifier::Super);
+    // Modifier is the second parameter in legacy xterm form and for arrows /
+    // Home / End / tilde keys. Kitty CSI-u also carries the event kind as a
+    // colon subparam.
+    let modifier_param = if final_byte == b'u' || final_byte == b'~' {
+        params.get(1).copied()
+    } else {
+        params.get(1).copied()
+    };
+    let modifiers = modifier_param
+        .filter(|value| *value > 1)
+        .map(decode_modifier_param)
+        .unwrap_or_default();
+
+    let mut event_type = KeyEventType::Press;
+    if final_byte == b'u' {
+        if let Some(second) = raw_parts.get(1) {
+            let mut sub = second.split(':');
+            let _mod = sub.next();
+            if let Some(kind) = sub.next().and_then(|value| value.parse::<u32>().ok()) {
+                event_type = match kind {
+                    2 => KeyEventType::Repeat,
+                    3 => KeyEventType::Release,
+                    _ => KeyEventType::Press,
+                };
+            }
         }
     }
 
-    // Determine event type (Kitty protocol)
-    let event_type = if params.len() >= 2 {
-        let event_type_code = params.first().copied().unwrap_or(1);
-        match event_type_code {
-            1 => KeyEventType::Press,
-            2 => KeyEventType::Repeat,
-            3 => KeyEventType::Release,
-            _ => KeyEventType::Press,
-        }
-    } else {
-        KeyEventType::Press
-    };
-
-    // Parse key based on final byte and parameters
     let key = match final_byte {
         b'~' => parse_csi_tilde_key(&params)?,
         b'A' => Key::new(KeyHelper::UP),
@@ -337,37 +354,50 @@ fn parse_csi_sequence(data: &str) -> Option<Key> {
         b'E' => Key::new("begin"),
         b'F' => Key::new(KeyHelper::END),
         b'H' => Key::new(KeyHelper::HOME),
+        b'P' => Key::new(KeyHelper::F1),
+        b'Q' => Key::new(KeyHelper::F2),
+        b'R' => Key::new(KeyHelper::F3),
+        b'S' => Key::new(KeyHelper::F4),
         b'Z' => Key::new(KeyHelper::TAB).with_modifier(Modifier::Shift),
-        b'u' => {
-            // Kitty CSI-u: ESC [ code ; modifiers u
-            decode_kitty_printable(&params)?
-        }
+        b'u' => decode_kitty_printable(&params)?,
         _ => return None,
     };
 
     Some(key).map(|mut k| {
-        k.modifiers.extend(modifiers);
+        // Shift already implied by uppercase / BackTab must not be duplicated.
+        for modifier in modifiers {
+            if !k.modifiers.contains(&modifier) {
+                k.modifiers.push(modifier);
+            }
+        }
         k.event_type = event_type;
         k
     })
 }
 
-/// Parse CSI tilde key (~ sequences).
+/// Parse CSI tilde key (~ sequences). Terminal variants differ across emulators
+/// (Termux, VT220, xterm): both 1~/7~ mean Home and 4~/8~ mean End.
 fn parse_csi_tilde_key(params: &[u32]) -> Option<Key> {
     let code = params.first().copied().unwrap_or(0);
     match code {
-        1 => Some(Key::new(KeyHelper::F1)),
+        1 | 7 => Some(Key::new(KeyHelper::HOME)),
         2 => Some(Key::new(KeyHelper::INSERT)),
         3 => Some(Key::new(KeyHelper::DELETE)),
-        4 => Some(Key::new(KeyHelper::END)),
+        4 | 8 => Some(Key::new(KeyHelper::END)),
         5 => Some(Key::new(KeyHelper::PAGE_UP)),
         6 => Some(Key::new(KeyHelper::PAGE_DOWN)),
-        7 => Some(Key::new(KeyHelper::HOME)),
-        8 => Some(Key::new(KeyHelper::END)),
-        11..=14 => Some(Key::new(KeyHelper::F1)),
-        15..=18 => Some(Key::new(KeyHelper::F5)),
-        19..=20 => Some(Key::new(KeyHelper::F9)),
-        21..=24 => Some(Key::new(KeyHelper::F11)),
+        11 => Some(Key::new(KeyHelper::F1)),
+        12 => Some(Key::new(KeyHelper::F2)),
+        13 => Some(Key::new(KeyHelper::F3)),
+        14 => Some(Key::new(KeyHelper::F4)),
+        15 => Some(Key::new(KeyHelper::F5)),
+        17 => Some(Key::new(KeyHelper::F6)),
+        18 => Some(Key::new(KeyHelper::F7)),
+        19 => Some(Key::new(KeyHelper::F8)),
+        20 => Some(Key::new(KeyHelper::F9)),
+        21 => Some(Key::new(KeyHelper::F10)),
+        23 => Some(Key::new(KeyHelper::F11)),
+        24 => Some(Key::new(KeyHelper::F12)),
         _ => None,
     }
 }
@@ -408,7 +438,6 @@ fn decode_kitty_printable(params: &[u32]) -> Option<Key> {
         57415 => Some(Key::new(KeyHelper::PAGE_UP)),
         57416 => Some(Key::new(KeyHelper::PAGE_DOWN)),
         57399..=57428 => {
-            // Function keys in Kitty
             let offset = code - 57399;
             let fn_key = match offset {
                 0 => "f1",
@@ -519,5 +548,68 @@ mod tests {
         assert!(matches_key("a", "a"));
         assert!(matches_key("\x01", "ctrl+a"));
         assert!(matches_key("\x1b[A", "up"));
+    }
+
+    #[test]
+    fn raw_termux_arrow_home_end_and_page_sequences_map() {
+        for (bytes, expected) in [
+            ("\x1b[A", "up"),
+            ("\x1b[B", "down"),
+            ("\x1b[C", "right"),
+            ("\x1b[D", "left"),
+            ("\x1bOA", "up"),
+            ("\x1bOB", "down"),
+            ("\x1bOC", "right"),
+            ("\x1bOD", "left"),
+            ("\x1b[H", "home"),
+            ("\x1b[1~", "home"),
+            ("\x1b[7~", "home"),
+            ("\x1bOH", "home"),
+            ("\x1b[F", "end"),
+            ("\x1b[4~", "end"),
+            ("\x1b[8~", "end"),
+            ("\x1bOF", "end"),
+            ("\x1b[5~", "pageUp"),
+            ("\x1b[6~", "pageDown"),
+        ] {
+            let key = parse_key(bytes).unwrap_or_else(|| panic!("unparsed {bytes:?}"));
+            assert_eq!(key.to_key_id(), expected, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn modified_arrows_and_end_decode_xterm_modifier_encoding() {
+        assert_eq!(parse_key("\x1b[1;5A").unwrap().to_key_id(), "up+ctrl");
+        assert_eq!(parse_key("\x1b[1;2A").unwrap().to_key_id(), "up+shift");
+        assert_eq!(parse_key("\x1b[1;3B").unwrap().to_key_id(), "alt+down");
+        assert_eq!(
+            parse_key("\x1b[1;4C").unwrap().to_key_id(),
+            "alt+shift+right"
+        );
+        assert_eq!(parse_key("\x1b[1;5D").unwrap().to_key_id(), "left+ctrl");
+        assert_eq!(parse_key("\x1b[1;5F").unwrap().to_key_id(), "end+ctrl");
+        assert_eq!(parse_key("\x1b[1;5H").unwrap().to_key_id(), "home+ctrl");
+        assert_eq!(
+            parse_key("\x1b[4;5~").unwrap().to_key_id(),
+            "end+ctrl"
+        );
+        assert_eq!(
+            parse_key("\x1b[5;5~").unwrap().to_key_id(),
+            "pageUp+ctrl"
+        );
+        assert_eq!(
+            parse_key("\x1b[6;5~").unwrap().to_key_id(),
+            "pageDown+ctrl"
+        );
+    }
+
+    #[test]
+    fn kitty_csi_u_release_event_is_recognized() {
+        let key = parse_key("\x1b[97;1:3u").unwrap();
+        assert_eq!(key.key, "a");
+        assert_eq!(key.event_type, KeyEventType::Release);
+        assert!(is_key_release("\x1b[97;1:3u"));
+        let ctrl = parse_key("\x1b[99;5u").unwrap();
+        assert_eq!(ctrl.to_key_id(), "ctrl+c");
     }
 }

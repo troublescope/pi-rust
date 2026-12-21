@@ -20,11 +20,11 @@ const CACHE_FALLBACK_MAX_AGE_MS: i64 = 6 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS: u64 = 1800;
 const UPDATE_CHECK_CONCURRENCY: usize = 4;
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/bigfish1913/pi-rust/releases?per_page=100";
+    "https://api.github.com/repos/troublescope/pi-rust/releases?per_page=100";
 /// The single-release endpoint for the newest non-draft, non-prerelease tag.
 /// Authoritative version source for the stable CLI channel.
 const GITHUB_RELEASES_LATEST_API: &str =
-    "https://api.github.com/repos/bigfish1913/pi-rust/releases/latest";
+    "https://api.github.com/repos/troublescope/pi-rust/releases/latest";
 const STAGED_RPI_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MAX_STAGED_RPI_OUTPUT_BYTES: usize = 4 * 1024;
 const MAX_SELF_UPDATE_STATUS_BYTES: u64 = 64 * 1024;
@@ -533,7 +533,9 @@ fn windows_paths_equal(left: &Path, right: &Path) -> bool {
 }
 
 async fn fetch_rpi_latest(client: &reqwest::Client) -> RegistryLookup {
-    fetch_stable_from_github(client, GITHUB_RELEASES_LATEST_API).await
+    let repo = std::env::var("RPI_UPDATE_REPO").unwrap_or_else(|_| DEFAULT_UPDATE_REPO.into());
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    fetch_stable_from_github(client, &url).await
 }
 
 /// The stable version a `/releases/latest` body names, or `None` when the body
@@ -732,17 +734,12 @@ fn parse_self_update_args(args: &[String]) -> SelfUpdateArgs {
 
 fn print_self_update_help() {
     println!(
-        "Usage: rpi update [preview] [--force] [--offline] [--build] [--cdn <URL>]\n\n\
-         Update the rpi CLI using verified GitHub prebuilt releases.\n\
-         The optional `preview` channel installs the latest GitHub prerelease;\n\
-         it is never selected by the normal update check.\n\n\
-         Options:\n  \
-         preview    use the GitHub prerelease channel instead of stable releases\n  \
-         --build    explicitly compile with Cargo instead of downloading a prebuilt binary\n  \
-         --force    reinstall even when this rpi is already the latest release\n  \
-         --offline  do not touch the network; report the last known answer only\n\n\
-         A Homebrew install is upgraded with `brew upgrade rpi`; `rpi update`\n\
-         refuses to overwrite the binary Homebrew owns."
+        "Usage: rpi update [--check | --version <tag> | --rollback]\n\n\
+         Update rpi from the Termux-only releases at github.com/troublescope/pi-rust.\n\
+         Set RPI_UPDATE_REPO=owner/repository to use another release repository.\n\n\
+         --check            report an available update (exit status 10)\n\
+         --version <tag>    install a specific release, including a downgrade\n\
+         --rollback         restore the saved rpi.bak binary"
     );
 }
 
@@ -911,179 +908,282 @@ fn reclaim_self_update_artifacts() {
     }
 }
 
-/// Download a verified CLI release by default; --build explicitly selects Cargo.
-/// Both paths use the same staging validation and transactional replacement.
+/// Update the Termux installation from the configured GitHub release repository.
 pub fn run_self_update(args: &[String]) -> i32 {
-    let offline = crate::args::normalize_offline_mode(args);
-    let args = crate::args::without_offline_flag(args);
-    let (force, build, channel, cdn_base) = match parse_self_update_args(&args) {
-        SelfUpdateArgs::Help => {
-            print_self_update_help();
-            return 0;
-        }
-        SelfUpdateArgs::Run {
-            force,
-            build,
-            channel,
-            cdn_base,
-        } => (force, build, channel, cdn_base),
-        SelfUpdateArgs::Usage => {
-            eprintln!(
-                "error: `rpi update` accepts only `preview`, `--force`, `--offline`, `--build` and `--cdn <URL>`"
-            );
+    run_termux_update(args)
+}
+
+const DEFAULT_UPDATE_REPO: &str = "troublescope/pi-rust";
+
+fn run_termux_update(args: &[String]) -> i32 {
+    if !rpi_tools::is_termux() {
+        eprintln!("rpi update is available on Termux only. Install with: curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh");
+        return 1;
+    }
+    let mode = match args {
+        [flag] if flag == "--check" => "check",
+        [flag] if flag == "--rollback" => "rollback",
+        [flag, version] if flag == "--version" => version.trim_start_matches('v'),
+        [] => "latest",
+        _ => {
+            eprintln!("usage: rpi update [--check | --version <tag> | --rollback]");
             return 2;
         }
     };
-
-    if let Some(keg) = current_homebrew_keg() {
-        eprintln!(
-            "error: Homebrew manages this rpi installation ({}).\n\
-             Run `{HOMEBREW_UPGRADE_COMMAND}` to update it.",
-            keg.display()
-        );
-        return 1;
+    if mode == "rollback" {
+        return match rollback_termux_binary() {
+            Ok(()) => {
+                println!("restored rpi.bak");
+                0
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                1
+            }
+        };
     }
-
-    if offline {
-        reclaim_self_update_artifacts();
-        if channel == UpdateChannel::Preview {
-            println!(
-                "rpi preview update skipped: offline mode is enabled;\n\
-                 run `rpi update preview` without --offline to query GitHub."
-            );
-            return 0;
+    let requested = if mode == "check" { "latest" } else { mode };
+    match update_termux_binary(requested, mode == "check") {
+        Ok(Some(version)) if mode == "check" => {
+            println!("rpi {} -> {version} is available", crate::VERSION);
+            10
         }
-        // The cache is the only source available without a network round trip,
-        // so it may be stale — say so rather than assert a version.
-        match known_latest_rpi(None, cached_latest_rpi().as_deref()) {
-            Some((latest, true)) if is_newer(crate::VERSION, &latest) => println!(
-                "rpi {} -> {} is available (offline: last known, not verified)\n\
-                 Run `rpi update` without --offline to install it.",
-                crate::VERSION,
-                latest
-            ),
-            Some(_) => println!(
-                "rpi is up to date with the last known release ({})\n\
-                 Offline mode is enabled; the registry was not contacted.",
-                crate::VERSION
-            ),
-            None => println!(
-                "rpi update skipped: offline mode is enabled and no cached release is known"
-            ),
+        Ok(Some(version)) => {
+            println!("updated rpi {} -> {version}", crate::VERSION);
+            0
         }
-        return 0;
+        Ok(None) => {
+            println!("rpi is up to date ({})", crate::VERSION);
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            1
+        }
     }
+}
 
-    // Without this gate `rpi update` at the newest release still runs a full
-    // `cargo install` and schedules a binary replacement for the version that
-    // is already installed — which is exactly what makes a working update look
-    // broken. `--force` keeps an explicit reinstall available.
-    let release = if !build || !force {
-        match channel {
-            UpdateChannel::Stable => lookup_latest_rpi_blocking(),
-            UpdateChannel::Preview => lookup_latest_preview_blocking(),
+fn update_termux_binary(requested: &str, check_only: bool) -> Result<Option<String>, String> {
+    let repo = std::env::var("RPI_UPDATE_REPO").unwrap_or_else(|_| DEFAULT_UPDATE_REPO.into());
+    termux_release_urls(&repo, requested)?;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let (tag, archive, sums) = runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .user_agent(format!("rpi/{}", crate::VERSION))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let token = std::env::var("GITHUB_TOKEN").ok().filter(|v| !v.is_empty());
+        let get = |url: &str| {
+            let mut request = client.get(url);
+            if let Some(token) = &token {
+                request = request.bearer_auth(token);
+            }
+            request
+        };
+        let release_url = if requested == "latest" {
+            format!("https://api.github.com/repos/{repo}/releases/latest")
+        } else {
+            let tag = if requested.starts_with('v') {
+                requested.to_string()
+            } else {
+                format!("v{requested}")
+            };
+            format!("https://api.github.com/repos/{repo}/releases/tags/{tag}")
+        };
+        let release_req = get(&release_url);
+        let response = release_req
+            .send()
+            .await
+            .map_err(|e| format!("could not reach GitHub releases: {e}"))?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN
+            || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        {
+            return Err("GitHub API rate limit reached; set GITHUB_TOKEN and retry".to_string());
         }
+        if !response.status().is_success() {
+            return Err(format!(
+                "GitHub release lookup returned {}",
+                response.status()
+            ));
+        }
+        #[derive(Deserialize)]
+        struct Release {
+            tag_name: String,
+            assets: Vec<Asset>,
+        }
+        #[derive(Deserialize)]
+        struct Asset {
+            name: String,
+        }
+        let release: Release = response
+            .json()
+            .await
+            .map_err(|e| format!("invalid GitHub release response: {e}"))?;
+        let tag = if requested == "latest" {
+            release.tag_name
+        } else if requested.starts_with('v') {
+            requested.to_string()
+        } else {
+            format!("v{requested}")
+        };
+        let version = tag.strip_prefix('v').unwrap_or(&tag);
+        let current = semver::Version::parse(crate::VERSION).map_err(|e| e.to_string())?;
+        let latest = semver::Version::parse(version)
+            .map_err(|_| format!("invalid release version: {tag}"))?;
+        if check_only {
+            return Ok((tag, Vec::new(), String::new()));
+        }
+        if requested == "latest" && latest <= current {
+            return Ok((tag, Vec::new(), String::new()));
+        }
+        let archive_name = format!("rpi-{tag}-aarch64-linux-android.tar.gz");
+        let asset_names: Vec<String> = release.assets.into_iter().map(|asset| asset.name).collect();
+        select_termux_asset(&asset_names, &archive_name)?;
+        select_termux_asset(&asset_names, "SHA256SUMS")?;
+        let archive_url =
+            format!("https://github.com/{repo}/releases/download/{tag}/{archive_name}");
+        let sums_url = format!("https://github.com/{repo}/releases/download/{tag}/SHA256SUMS");
+        let archive = get(&archive_url)
+            .send()
+            .await
+            .map_err(|e| format!("could not download release archive: {e}"))?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_vec();
+        let sums = get(&sums_url)
+            .send()
+            .await
+            .map_err(|e| format!("could not download SHA256SUMS: {e}"))?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((tag, archive, sums))
+    })?;
+    let version = tag.strip_prefix('v').unwrap_or(&tag);
+    if check_only {
+        let current = semver::Version::parse(crate::VERSION).map_err(|e| e.to_string())?;
+        let latest = semver::Version::parse(version)
+            .map_err(|_| format!("invalid release version: {tag}"))?;
+        return Ok((latest > current).then_some(version.to_string()));
+    }
+    if archive.is_empty() {
+        return Ok(None);
+    }
+    let archive_name = format!("rpi-{tag}-aarch64-linux-android.tar.gz");
+    verify_release_checksum(&archive_name, &archive, &sums)?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive.as_slice()));
+    let mut binary = Vec::new();
+    use std::io::Read;
+    for entry in tar
+        .entries()
+        .map_err(|e| format!("invalid release archive: {e}"))?
+    {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        if entry.path().map_err(|e| e.to_string())?.as_ref() == Path::new("rpi") {
+            entry.read_to_end(&mut binary).map_err(|e| e.to_string())?;
+            break;
+        }
+    }
+    if binary.is_empty() {
+        return Err("release archive did not contain rpi".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate running binary: {e}"))?;
+    replace_termux_binary(&exe, &binary)?;
+    Ok(Some(version.to_string()))
+}
+
+fn replace_termux_binary(exe: &Path, binary: &[u8]) -> Result<(), String> {
+    let dir = exe
+        .parent()
+        .ok_or("running binary has no parent directory")?;
+    let staged = dir.join(format!(".rpi-update-{}", std::process::id()));
+    let backup = dir.join("rpi.bak");
+    std::fs::write(&staged, binary).map_err(|e| format!("cannot write update in {}: {e}; install with `apt install ./rpi_<version>_aarch64.deb`", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(exe, &backup)
+        .map_err(|e| format!("cannot create rollback backup {}: {e}", backup.display()))?;
+    std::fs::rename(&staged, exe).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        format!(
+            "cannot replace {}: {e}; install with `apt install ./rpi_<version>_aarch64.deb`",
+            exe.display()
+        )
+    })
+}
+
+fn select_termux_asset<'a>(assets: &'a [String], expected: &str) -> Result<&'a str, String> {
+    assets
+        .iter()
+        .find(|asset| asset.as_str() == expected)
+        .map(String::as_str)
+        .ok_or_else(|| format!("release is missing required asset {expected}"))
+}
+
+fn termux_release_urls(repo: &str, requested: &str) -> Result<(String, String, String), String> {
+    if repo.split('/').count() != 2 || repo.contains("..") {
+        return Err("RPI_UPDATE_REPO must be owner/repository".into());
+    }
+    let tag = if requested == "latest" {
+        String::new()
+    } else if requested.starts_with('v') {
+        requested.to_string()
     } else {
-        None
+        format!("v{requested}")
     };
-    if !force {
-        reclaim_self_update_artifacts();
-        let staged = pending_staged_version(channel);
-        let (latest, verified) = match release.clone() {
-            Some(found) => found,
-            None if staged.is_some() => {
-                println!(
-                    "could not reach the latest {} release; using the already staged update",
-                    if channel == UpdateChannel::Preview {
-                        "preview"
-                    } else {
-                        "stable"
-                    }
-                );
-                (crate::VERSION.to_string(), false)
-            }
-            None => {
-                println!(
-                    "could not reach the latest {} release\n\
-                     Retry later, or use `rpi update --build --force` for an explicit Cargo build.",
-                    if channel == UpdateChannel::Preview {
-                        "preview"
-                    } else {
-                        "stable"
-                    }
-                );
-                return 1;
-            }
-        };
-        // A staged update counts as "already going to happen": it is a fully
-        // validated binary waiting only for this process to exit, so compiling
-        // a second one buys nothing. It only counts when it is at least as new
-        // as the release the registry just reported.
-        let staged_wins = staged
-            .as_ref()
-            .filter(|staged| !is_newer(&staged.to_string(), &latest))
-            .map(std::string::ToString::to_string);
-        let target = staged_wins.clone().unwrap_or_else(|| latest.clone());
-        let needs_update = match channel {
-            UpdateChannel::Stable => is_newer(crate::VERSION, &target),
-            // Explicitly selecting preview is allowed from a stable install;
-            // a preview channel is intentionally independent of the stable channel's
-            // stable precedence ordering.
-            UpdateChannel::Preview => {
-                let current = semver::Version::parse(crate::VERSION).ok();
-                current.is_some_and(|current| current.pre.is_empty())
-                    || is_newer(crate::VERSION, &target)
-            }
-        };
-        if !needs_update {
-            if staged_wins.is_some() {
-                println!(
-                    "rpi {target} is already staged; quit this rpi and it will be applied\n\
-                     Run `rpi update --force` to stage it again."
-                );
-            } else if verified {
-                println!(
-                    "rpi is up to date ({} is the latest release)\n\
-                     Run `rpi update --force` to reinstall anyway.",
-                    crate::VERSION
-                );
-            } else {
-                println!(
-                    "rpi is up to date ({}; last known release {latest}, unverified)\n\
-                     Run `rpi update --force` to reinstall anyway.",
-                    crate::VERSION
-                );
-            }
-            return 0;
-        }
+    if requested != "latest" && semver::Version::parse(tag.trim_start_matches('v')).is_err() {
+        return Err(format!("invalid version tag: {tag}"));
     }
+    let base = format!("https://github.com/{repo}/releases/download/{tag}");
+    Ok((
+        tag.clone(),
+        format!("{base}/rpi-{tag}-aarch64-linux-android.tar.gz"),
+        format!("{base}/SHA256SUMS"),
+    ))
+}
 
-    if !build && release.is_none() {
-        eprintln!(
-            "error: could not resolve the {} release version; retry later or select --build explicitly",
-            if channel == UpdateChannel::Preview {
-                "preview"
-            } else {
-                "stable"
-            }
-        );
-        return 1;
+fn verify_release_checksum(name: &str, archive: &[u8], sums: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let expected = sums
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            let hash = fields.next()?;
+            let file = fields.next()?.trim_start_matches('*');
+            (file == name).then_some(hash)
+        })
+        .ok_or_else(|| format!("SHA256SUMS has no entry for {name}"))?;
+    let actual = format!("{:x}", Sha256::digest(archive));
+    if actual != expected {
+        return Err(format!(
+            "checksum mismatch for {name}; current binary was left untouched"
+        ));
     }
-    let version = release.as_ref().map(|(version, _)| version.as_str());
-    let code = {
-        #[cfg(windows)]
-        {
-            run_windows_self_update(build, version, cdn_base.as_ref())
-        }
-        #[cfg(not(windows))]
-        {
-            run_direct_self_update(build, version, cdn_base.as_ref())
-        }
-    };
-    if code == 0 {
-        clear_cached_latest_rpi();
-    }
-    code
+    Ok(())
+}
+
+fn rollback_termux_binary() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let backup = exe
+        .parent()
+        .ok_or("running binary has no parent directory")?
+        .join("rpi.bak");
+    std::fs::metadata(&backup)
+        .map_err(|e| format!("rollback backup {} is unavailable: {e}", backup.display()))?;
+    std::fs::rename(backup, exe).map_err(|e| format!("could not restore rpi.bak: {e}"))
 }
 
 fn pending_staged_version(channel: UpdateChannel) -> Option<semver::Version> {
@@ -2849,6 +2949,51 @@ fn installed_extension_inventory(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn termux_update_version_and_checksum_helpers() {
+        assert!(super::is_newer("1.3.0", "1.4.0"));
+        assert!(!super::is_newer("1.4.0", "1.3.0"));
+        let bytes = b"release bytes";
+        use sha2::{Digest, Sha256};
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let sums = format!("{hash}  rpi-v1.4.0-aarch64-linux-android.tar.gz\n");
+        assert!(super::verify_release_checksum(
+            "rpi-v1.4.0-aarch64-linux-android.tar.gz",
+            bytes,
+            &sums
+        )
+        .is_ok());
+        assert!(super::verify_release_checksum(
+            "rpi-v1.4.0-aarch64-linux-android.tar.gz",
+            b"altered",
+            &sums
+        )
+        .is_err());
+        assert!(super::verify_release_checksum("other.tar.gz", bytes, &sums).is_err());
+    }
+
+    #[test]
+    fn termux_update_selects_exact_asset_and_replaces_atomically_with_backup() {
+        let assets = vec![
+            "rpi-v1.4.0-aarch64-linux-android.tar.gz".to_string(),
+            "SHA256SUMS".to_string(),
+        ];
+        assert_eq!(
+            super::select_termux_asset(&assets, "SHA256SUMS").unwrap(),
+            "SHA256SUMS"
+        );
+        assert!(super::select_termux_asset(&assets, "rpi-v1.4.0-x86_64-linux-gnu.tar.gz").is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("rpi");
+        std::fs::write(&executable, b"old binary").unwrap();
+        super::replace_termux_binary(&executable, b"new binary").unwrap();
+        assert_eq!(std::fs::read(&executable).unwrap(), b"new binary");
+        assert_eq!(
+            std::fs::read(directory.path().join("rpi.bak")).unwrap(),
+            b"old binary"
+        );
+    }
+
+    #[test]
     fn inventory_timestamp_advances_only_on_authoritative_checks() {
         let agent = real_tempdir();
         let path = agent.path().join(super::CACHE_FILE);
@@ -3403,19 +3548,12 @@ mod tests {
     }
 
     #[test]
-    fn self_update_honors_env_and_early_dispatched_offline_flag() {
-        let _guard = crate::config::test_support::env_lock().lock().unwrap();
-        let _restore = RestoreEnv::capture(crate::args::RPI_OFFLINE_ENV);
-
-        std::env::set_var(crate::args::RPI_OFFLINE_ENV, "tRuE");
-        assert_eq!(super::run_self_update(&[]), 0);
-
-        std::env::set_var(crate::args::RPI_OFFLINE_ENV, "0");
-        assert_eq!(super::run_self_update(&["--offline".into()]), 0);
-        assert_eq!(
-            std::env::var(crate::args::RPI_OFFLINE_ENV).as_deref(),
-            Ok("1")
-        );
+    fn self_update_refuses_to_replace_non_termux_binaries() {
+        if rpi_tools::is_termux() {
+            return;
+        }
+        assert_eq!(super::run_self_update(&[]), 1);
+        assert_eq!(super::run_self_update(&["--check".into()]), 1);
     }
 
     #[tokio::test]

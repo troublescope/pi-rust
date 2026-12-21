@@ -31,11 +31,10 @@ for upstream attribution.
 
 ## Installation
 
-Prebuilt binaries are published on the
-[Releases](https://github.com/troublescope/pi-rust/releases) page for Linux
-(x86_64 and aarch64) and Termux on Android (aarch64).
+Prebuilt releases are for aarch64 Termux on Android and are published on the
+[fork's Releases page](https://github.com/troublescope/pi-rust/releases).
 
-### Termux (Android)
+### Termux on Android (aarch64)
 
 **One-liner (recommended):**
 
@@ -64,34 +63,6 @@ cargo build --release --locked
 ./target/release/rpi --version
 ```
 
-### Linux
-
-**One-liner:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | sh
-```
-
-This installs to `~/.local/bin/rpi` (make sure `~/.local/bin` is on `PATH`).
-Set `RPI_VERSION=v<version>` to install a specific release.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/troublescope/pi-rust/main/install.sh | RPI_VERSION=v1.3.0 sh
-```
-
-**Manual tarball install:**
-
-Download the tarball for your architecture from [Releases](https://github.com/troublescope/pi-rust/releases):
-
-- `rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz`
-- `rpi-v<version>-aarch64-unknown-linux-gnu.tar.gz`
-
-```bash
-tar -xzf rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz
-mkdir -p ~/.local/bin
-install -m 755 rpi ~/.local/bin/rpi
-```
-
 ### Verify the installation
 
 ```bash
@@ -102,7 +73,7 @@ Verify the downloaded asset against the release checksums:
 
 ```bash
 curl -LO https://github.com/troublescope/pi-rust/releases/download/v<version>/SHA256SUMS
-grep "rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz" SHA256SUMS | sha256sum -c -
+grep "rpi-v<version>-aarch64-linux-android.tar.gz" SHA256SUMS | sha256sum -c -
 ```
 
 ### Termux notes
@@ -118,8 +89,21 @@ grep "rpi-v<version>-x86_64-unknown-linux-gnu.tar.gz" SHA256SUMS | sha256sum -c 
 
 - Termux one-liner or source install: `rm -f "$PREFIX/bin/rpi"`
 - Termux `.deb` package: `apt remove rpi` (or `dpkg -r rpi`)
-- Linux: `rm -f ~/.local/bin/rpi`
 - Optional configuration and sessions: `rm -rf ~/.rpi`
+
+Linux, macOS, Windows, and non-aarch64 Android are not supported by these
+release assets. Build from source on another platform if needed.
+
+## Updating rpi
+
+On aarch64 Termux, run `rpi update` to install the latest release from the
+[troublescope/pi-rust fork's GitHub releases](https://github.com/troublescope/pi-rust/releases).
+Set `RPI_UPDATE_REPO=owner/repository` to select another release repository.
+Use `rpi update --check` to check without installing (exit status `10` means an
+update is available), `rpi update --version v<version>` to install a specific
+release, or `rpi update --rollback` to restore `rpi.bak`. Update failures that
+involve a protected install directory can be handled by installing the release
+`.deb` with `apt install ./rpi_<version>_aarch64.deb`.
 
 ## Host mode
 
@@ -692,7 +676,7 @@ machine. See [`docs/remote/user-guide.md`](docs/remote/user-guide.md).
 | Stability | `rpi-ai`, `rpi-agent`, `rpi-tools`, `rpi-harness`, `rpi-plugin-sdk` are the intended stable surface |
 | MSRV | 1.88 |
 | Platforms | Linux (GNU and musl), macOS, Windows (CI runs the suite on Linux) |
-| Binary release targets | Linux (x86_64 GNU/musl, aarch64 GNU), macOS (Intel/Apple silicon), Windows (x86_64) |
+| Binary release targets | Termux on Android (aarch64) |
 
 `rpi` is a self-contained Rust coding-agent stack. No Node component is
 required and none is loaded.

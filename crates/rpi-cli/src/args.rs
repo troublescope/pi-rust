@@ -1070,8 +1070,8 @@ pub fn print_help() {
                                 inspect; submit/receipt; optional profiles and
                                 administrative-* (Unix; authenticated IPC;
                                 see `rpi host --help`)
-  update                       Update the rpi CLI from GitHub releases
-                                (Homebrew installs use `brew upgrade rpi`)
+  update                       Update rpi from the Termux fork releases
+                                (--check, --version <tag>, --rollback)
   updates check --json          Report cached host/extension update state as JSON
   updates refresh --json        Check registries, then report update state as JSON
   auth login|check|logout        Manage persisted credentials in ~/.rpi/auth.json

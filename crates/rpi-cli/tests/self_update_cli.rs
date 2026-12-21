@@ -3,7 +3,7 @@
 use std::{fs, os::unix::fs::symlink, process::Command};
 
 #[test]
-fn homebrew_update_leaves_the_keg_to_brew() {
+fn non_termux_update_prints_the_termux_install_instruction() {
     let root = tempfile::tempdir().unwrap();
     let keg = root.path().join("Cellar/rpi/1.2.3_1");
     fs::create_dir_all(keg.join("bin")).unwrap();
@@ -26,18 +26,9 @@ fn homebrew_update_leaves_the_keg_to_brew() {
             .unwrap()
     };
 
-    let direct = run_update(&["--offline"]);
-    assert!(direct.status.success(), "{direct:?}");
-    assert!(String::from_utf8_lossy(&direct.stdout).contains("offline mode"));
-
-    fs::write(keg.join("INSTALL_RECEIPT.json"), "{}").unwrap();
-    for args in [
-        &["--offline"][..],
-        &["preview", "--force", "--build", "--offline"][..],
-    ] {
-        let managed = run_update(args);
-        assert_eq!(managed.status.code(), Some(1), "{managed:?}");
-        assert!(String::from_utf8_lossy(&managed.stderr).contains("brew upgrade rpi"));
-    }
+    let output = run_update(&["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Termux only"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("install.sh"));
     assert!(!agent.join("self-update").exists());
 }

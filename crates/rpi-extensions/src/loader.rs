@@ -17,12 +17,14 @@ use thiserror::Error;
 
 use rpi_plugin_sdk::{RpiPluginRegisterUnified, RPI_PLUGIN_ABI_VERSION_UNIFIED};
 
+mod lazy;
 #[cfg(unix)]
 mod shared_images;
 #[cfg(unix)]
 pub use shared_images::SharedPluginImages;
 
 use crate::cleanup::PluginCleanupReporter;
+use crate::live_tools::LiveToolTable;
 use crate::registry::{ExtensionRegistry, RegistrationInventory, RegistrySnapshot};
 use crate::{
     enter_current_api, ActionBridge, HostApi, NullDiagnostics, PluginCleanupReceipt,
@@ -53,7 +55,7 @@ pub enum PluginLoadError {
     Symbol { path: PathBuf, error: String },
     #[error("register returned nonzero code {code} for {path}")]
     RegisterReturned { path: PathBuf, code: i32 },
-    #[error("plugin {path} requires process stdio, which is unavailable in a shared Host")]
+    #[error("plugin {path} cannot take ownership of process stdio during this registration")]
     StdioUnavailable { path: PathBuf },
     /// ABI version reported by the plugin mismatches the host's. Skip + diag.
     #[error(
@@ -105,6 +107,9 @@ impl LoadedPlugin {
 
     /// Reject new background work and cancel existing work without waiting.
     pub fn begin_shutdown(&self) {
+        if let Some(bridge) = &self.action_bridge {
+            bridge.retire_live_tools();
+        }
         if let Some(api) = &self.host_api {
             api.begin_shutdown();
         }
@@ -113,6 +118,9 @@ impl LoadedPlugin {
 
 impl Drop for LoadedPlugin {
     fn drop(&mut self) {
+        if let Some(bridge) = &self.action_bridge {
+            bridge.retire_live_tools();
+        }
         // The last keepalive has gone: all FFI calls and plugin-owned string
         // frees have returned. Joining runtime workers must not block Tokio.
         let library = unsafe { std::mem::ManuallyDrop::take(&mut self.library) };
@@ -273,7 +281,14 @@ fn load_one_owned(
     host_guard: Option<Arc<dyn Send + Sync>>,
 ) -> Result<LoadedPlugin, OwnedLoadFailure> {
     let library = open_library(path, module)?;
-    register_library(path, library, diagnostics, action_bridge, host_guard)
+    register_library(
+        path,
+        library,
+        diagnostics,
+        action_bridge,
+        host_guard,
+        ExtensionRegistry::new(),
+    )
 }
 
 fn open_library(path: &Path, module: &Path) -> Result<Library, PluginLoadError> {
@@ -289,6 +304,7 @@ fn register_library(
     diagnostics: Arc<dyn PluginDiagnostics>,
     action_bridge: Option<Arc<ActionBridge>>,
     host_guard: Option<Arc<dyn Send + Sync>>,
+    registry: ExtensionRegistry,
 ) -> Result<LoadedPlugin, OwnedLoadFailure> {
     let path = path.to_path_buf();
     // Track ownership immediately after opening, INCLUDING symbol lookup
@@ -336,7 +352,6 @@ fn register_library(
         .unwrap_or_else(|| "<unknown-plugin>".to_string());
 
     // 3. Build a fresh registry + HostApi + vtable for this plugin.
-    let registry = ExtensionRegistry::new();
     let host_api = match action_bridge {
         Some(bridge) => HostApi::with_action_bridge(
             plugin_name.clone(),
@@ -396,10 +411,11 @@ fn register_library(
     };
 
     if registry.declared_owns_stdio()
-        && host_api
-            .action_bridge
-            .as_ref()
-            .is_some_and(|bridge| bridge.stdio_lifecycle().claims_disabled())
+        && (registry.deferred_registration
+            || host_api
+                .action_bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.stdio_lifecycle().claims_disabled()))
     {
         return Err(OwnedLoadFailure::retaining(
             PluginLoadError::StdioUnavailable { path },
@@ -511,6 +527,7 @@ pub struct PluginKeepalive {
     #[allow(dead_code)]
     action_bridge: Option<Arc<ActionBridge>>,
     plugins: Vec<LoadedPlugin>,
+    deferred: Vec<lazy::DeferredPlugin>,
 }
 
 impl PluginKeepalive {
@@ -521,6 +538,7 @@ impl PluginKeepalive {
         Self {
             plugins: Vec::new(),
             libraries,
+            deferred: Vec::new(),
             action_bridge,
         }
     }
@@ -531,11 +549,19 @@ impl PluginKeepalive {
         self.plugins
             .iter()
             .map(LoadedPlugin::cleanup_receipt)
+            .chain(
+                self.deferred
+                    .iter()
+                    .filter_map(lazy::DeferredPlugin::receipt),
+            )
             .collect()
     }
 
     /// Begin shutdown while outstanding adapters still retain the libraries.
     pub fn begin_shutdown(&self) {
+        for plugin in &self.deferred {
+            plugin.shutdown();
+        }
         for plugin in &self.plugins {
             plugin.begin_shutdown();
         }
@@ -594,6 +620,16 @@ impl ExtensionSession {
         loaded_paths: Vec<PathBuf>,
         action_bridge: Option<Arc<ActionBridge>>,
     ) -> Self {
+        if let Some(bridge) = &action_bridge {
+            // Failed registrations may still have workers running during async
+            // cleanup. Only admit owners whose libraries this session retains.
+            let owners = keepalive
+                .plugins
+                .iter()
+                .filter_map(|plugin| plugin.action_bridge.as_ref())
+                .filter_map(|plugin| plugin.live_tool_owner());
+            bridge.live_tools().install(&snapshot, owners);
+        }
         Self {
             suggest_service: Arc::new(crate::suggest_service::SuggestService::new()),
             keepalive,
@@ -647,6 +683,22 @@ impl ExtensionSession {
         self.snapshot.as_deref()
     }
 
+    /// The session's runtime-mutable tool table, when a plugin bridge exists.
+    pub fn live_tools(&self) -> Option<Arc<LiveToolTable>> {
+        self.action_bridge
+            .as_ref()
+            .map(|bridge| Arc::clone(bridge.live_tools()))
+    }
+
+    /// Static snapshot tools plus tools registered at runtime, in order.
+    pub fn tools(&self) -> Vec<crate::registry::ExtensionTool> {
+        match (&self.snapshot, self.live_tools()) {
+            (Some(snapshot), Some(table)) => table.merged_tools(snapshot),
+            (Some(snapshot), None) => snapshot.tools().to_vec(),
+            (None, _) => Vec::new(),
+        }
+    }
+
     /// A shared (`Arc`) clone of the merged registry snapshot, for host code that
     /// must keep the snapshot alive beyond this session local — notably the
     /// [`ExtensionEmitter`](crate::ExtensionEmitter) installed into
@@ -655,7 +707,7 @@ impl ExtensionSession {
         self.snapshot.clone()
     }
 
-    /// Paths of the cdylibs that loaded + registered successfully (diagnostics).
+    /// Accepted paths in discovery order, including deferred tool declarations.
     pub fn loaded_paths(&self) -> &[PathBuf] {
         &self.loaded_paths
     }
@@ -684,7 +736,7 @@ impl ExtensionSession {
         if self.is_empty() {
             return None;
         }
-        let tools = self.snapshot.as_ref().map(|s| s.tools().len()).unwrap_or(0);
+        let tools = self.tools().len();
         Some(format!(
             "loaded {} plugin(s) ({} tool(s))",
             self.loaded_paths.len(),
@@ -802,7 +854,29 @@ impl SharedPluginImages {
     }
 }
 
+/// Load ordinary CLI discovery inputs, reusing metadata only for plugins
+/// that explicitly promise deterministic, side-effect-free tool registration.
+/// The cache directory must live under the user's private agent home.
+pub fn load_session_cached(
+    dirs: &[PathBuf],
+    files: &[PathBuf],
+    diagnostics: Arc<dyn PluginDiagnostics>,
+    action_bridge: Option<Arc<ActionBridge>>,
+    host_guard: Option<Arc<dyn Send + Sync>>,
+    cache: &Path,
+) -> ExtensionSession {
+    load_session_mixed_impl(
+        dirs,
+        files,
+        diagnostics,
+        action_bridge,
+        host_guard,
+        SessionImages::Cached(cache),
+    )
+}
+
 enum SessionImages<'a> {
+    Cached(&'a Path),
     Original,
     Staged(&'a Path),
     #[cfg(unix)]
@@ -818,6 +892,9 @@ fn load_session_mixed_impl(
     images: SessionImages<'_>,
 ) -> ExtensionSession {
     let mut loaded: Vec<LoadedPlugin> = Vec::new();
+    let mut loaded_paths = Vec::new();
+    let mut deferred = Vec::new();
+    let mut session_registry = ExtensionRegistry::new();
     let mut seen = std::collections::HashSet::new();
     let paths = dirs
         .iter()
@@ -829,8 +906,36 @@ fn load_session_mixed_impl(
         if !seen.insert(identity.clone()) {
             continue;
         }
+        let cache = match images {
+            SessionImages::Cached(root) => lazy::CacheEntry::new(root, &identity),
+            _ => None,
+        };
+        if let Some(plugin) = cache
+            .as_ref()
+            .and_then(|entry| entry.read(&identity, diagnostics.clone(), host_guard.clone()))
+        {
+            diagnostics.plugin_timing(
+                seen.len(),
+                std::time::Duration::ZERO,
+                std::time::Duration::ZERO,
+                true,
+            );
+            plugin.publish_tools(&mut session_registry, deferred.len());
+            deferred.push(plugin);
+            loaded_paths.push(path);
+            continue;
+        }
+        let started = std::time::Instant::now();
         let result = match images {
-            SessionImages::Original => {
+            SessionImages::Cached(_)
+                if cache.as_ref().is_some_and(lazy::CacheEntry::refresh_image) =>
+            {
+                lazy::stage(&identity).and_then(|(dir, module)| {
+                    open_library(&path, &module)
+                        .map(|library| (library, Some(Arc::new(dir) as Arc<dyn Send + Sync>)))
+                })
+            }
+            SessionImages::Cached(_) | SessionImages::Original => {
                 open_library(&path, &path).map(|library| (library, None::<Arc<dyn Send + Sync>>))
             }
             SessionImages::Staged(stage) => {
@@ -853,6 +958,7 @@ fn load_session_mixed_impl(
                 .open(&path, &identity)
                 .map(|(library, image)| (library, Some(image))),
         };
+        let opened = started.elapsed();
         let registered = result.and_then(|(library, image)| {
             let guard = match image {
                 Some(image) => Some(Arc::new((host_guard.clone(), image)) as Arc<dyn Send + Sync>),
@@ -864,30 +970,31 @@ fn load_session_mixed_impl(
                 diagnostics.clone(),
                 action_bridge.clone(),
                 guard,
+                ExtensionRegistry::new(),
             )
             .map_err(|failure| failure.error)
         });
         match registered {
-            Ok(plugin) => loaded.push(plugin),
+            Ok(mut plugin) => {
+                diagnostics.plugin_timing(seen.len(), opened, started.elapsed() - opened, false);
+                if let Some(entry) = cache {
+                    entry.publish(&identity, &plugin);
+                }
+                session_registry.absorb(std::mem::take(&mut plugin.registry));
+                loaded_paths.push(path);
+                loaded.push(plugin);
+            }
             Err(error) => diagnostics.warn(&format!("skipped plugin {}: {error}", path.display())),
         }
     }
-    if loaded.is_empty() {
+    if loaded_paths.is_empty() {
         return ExtensionSession::none();
     }
-    let loaded_paths: Vec<PathBuf> = loaded.iter().map(|p| p.path.clone()).collect();
-    let session_registry = merge_registries(&mut loaded);
     let mut keepalive = PluginKeepalive::new(Vec::new(), action_bridge.clone());
     keepalive.plugins = loaded;
+    keepalive.deferred = deferred;
     let snapshot = Arc::new(session_registry.snapshot());
-    let keepalive = Arc::new(keepalive);
-    ExtensionSession {
-        suggest_service: Arc::new(crate::suggest_service::SuggestService::new()),
-        keepalive,
-        snapshot: Some(snapshot),
-        loaded_paths,
-        action_bridge,
-    }
+    ExtensionSession::from_parts(snapshot, Arc::new(keepalive), loaded_paths, action_bridge)
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,9 +1222,9 @@ mod tests {
         }
     }
 
-    struct CdylibFixture {
+    pub(super) struct CdylibFixture {
         dir: PathBuf,
-        path: PathBuf,
+        pub(super) path: PathBuf,
     }
 
     impl Drop for CdylibFixture {
@@ -1126,7 +1233,7 @@ mod tests {
         }
     }
 
-    fn build_cdylib_fixture(name: &str, source: &str) -> CdylibFixture {
+    pub(super) fn build_cdylib_fixture(name: &str, source: &str) -> CdylibFixture {
         static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
         let unique = NEXT_FIXTURE.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::var_os("RPI_TEST_GUARD_PROCESS_DIR")
@@ -1431,6 +1538,84 @@ pub extern "C" fn rpi_plugin_register(api: *const u8) -> i32 {{
         assert_eq!(still_mapped(), 42);
         assert!(diagnostics.warns.lock().unwrap()[0].contains("retaining"));
         let _ = fs::remove_file(marker);
+    }
+
+    #[tokio::test]
+    async fn live_tools_only_admit_retained_registrations_and_coalesce_refreshes() {
+        use crate::live_tools::tests::register_via_ffi;
+        use rpi_plugin_sdk::REGISTER_TOOL_LIVE_UNAVAILABLE;
+        let host = Arc::new(crate::actions::runtime_tests::Host::default());
+        let root = ActionBridge::new(tokio::runtime::Handle::current(), host.clone());
+        // Keep a rejected registration alive across session installation, as
+        // happens when its cleanup thread is waiting for a plugin worker.
+        let rejected = build_cdylib_fixture(
+            "live_tools_failed",
+            r#"
+            #[no_mangle]
+            pub extern "C" fn rpi_plugin_register(_: *const std::ffi::c_void) -> i32 { 73 }
+        "#,
+        );
+        let failure = load_one_owned(
+            &rejected.path,
+            &rejected.path,
+            Arc::new(CapturingDiag::default()),
+            Some(root.clone()),
+            None,
+        )
+        .err()
+        .expect("registration must fail");
+        let failed = failure
+            .plugin
+            .as_ref()
+            .unwrap()
+            .action_bridge
+            .as_ref()
+            .unwrap();
+        let fixture = build_cdylib_fixture(
+            "live_tools",
+            r#"
+            #[no_mangle]
+            pub extern "C" fn rpi_plugin_register(_: *const std::ffi::c_void) -> i32 { 0 }
+        "#,
+        );
+        let session = load_session_mixed(
+            &[],
+            std::slice::from_ref(&fixture.path),
+            Arc::new(CapturingDiag::default()),
+            Some(root.clone()),
+        );
+        let plugin = session.keepalive.plugins[0].action_bridge.as_ref().unwrap();
+        let invocation = plugin.for_invocation(false, tokio_util::sync::CancellationToken::new());
+        for denied in [&root, failed, &invocation] {
+            assert_eq!(register_via_ffi(denied), REGISTER_TOOL_LIVE_UNAVAILABLE);
+        }
+        // The current-thread runtime cannot drain notifications until we yield.
+        for _ in 0..32 {
+            let token = register_via_ffi(plugin);
+            assert!(token > 0);
+            assert_eq!(
+                crate::trampoline_unregister_tool_live(token, plugin.user_data()),
+                0
+            );
+        }
+        let token = register_via_ffi(plugin);
+        assert!(token > 0);
+        assert_eq!(session.live_tools().unwrap().entries().len(), 1);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while host.tool_changes.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("expected a refresh");
+        assert_eq!(host.tool_changes.load(Ordering::SeqCst), 1);
+        session.begin_shutdown();
+        assert!(session.live_tools().unwrap().entries().is_empty());
+        assert_eq!(register_via_ffi(plugin), REGISTER_TOOL_LIVE_UNAVAILABLE);
+        assert_eq!(
+            crate::trampoline_unregister_tool_live(token, plugin.user_data()),
+            REGISTER_TOOL_LIVE_UNAVAILABLE
+        );
     }
 
     #[test]
